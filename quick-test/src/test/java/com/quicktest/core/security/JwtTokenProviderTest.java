@@ -44,4 +44,21 @@ class JwtTokenProviderTest {
 
         assertFalse(jwtTokenProvider.validateToken(tamperedToken));
     }
+
+    @Test
+    @DisplayName("Refresh token must be rejected as access token and use userId as subject")
+    void testRefreshTokenRejectedAsAccessToken() {
+        UUID userId = UUID.randomUUID();
+        String refreshToken = jwtTokenProvider.generateRefreshToken(userId, "student1", "s1@test.com", 2, "fam1", "jti1");
+        String accessToken = jwtTokenProvider.generateToken(userId, "student1", "s1@test.com", "STUDENT", 2);
+
+        assertFalse(jwtTokenProvider.validateAccessToken(refreshToken));
+        assertFalse(jwtTokenProvider.validateToken(refreshToken));
+        assertTrue(jwtTokenProvider.validateRefreshToken(refreshToken));
+
+        assertTrue(jwtTokenProvider.validateAccessToken(accessToken));
+        assertFalse(jwtTokenProvider.validateRefreshToken(accessToken));
+        assertEquals(userId.toString(), jwtTokenProvider.extractAllClaims(accessToken).getSubject());
+        assertEquals(2, jwtTokenProvider.getTokenVersionFromToken(accessToken));
+    }
 }

@@ -5,6 +5,7 @@ import com.quicktest.core.exception.ResourceNotFoundException;
 import com.quicktest.core.exception.UserAlreadyExistsException;
 import com.quicktest.core.logging.AuditLog;
 import com.quicktest.core.security.JwtTokenProvider;
+import com.quicktest.core.security.TokenRevocationService;
 import com.quicktest.core.security.UserDetailsImpl;
 import com.quicktest.modules.iam.dto.AuthResponse;
 import com.quicktest.modules.iam.dto.LoginRequest;
@@ -45,6 +46,7 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final JwtTokenProvider jwtTokenProvider;
+    private final TokenRevocationService tokenRevocationService;
     private final QuickBiteTokenValidator quickBiteTokenValidator;
 
     @Override
@@ -77,27 +79,7 @@ public class AuthServiceImpl implements AuthService {
 
         User savedUser = userRepository.save(newUser);
 
-        // 3. Generate JWT access and refresh tokens
-        String token = jwtTokenProvider.generateToken(
-                savedUser.getId(),
-                savedUser.getUsername(),
-                savedUser.getEmail(),
-                savedUser.getRole().name()
-        );
-        String refreshToken = jwtTokenProvider.generateRefreshToken(
-                savedUser.getId(),
-                savedUser.getUsername(),
-                savedUser.getEmail()
-        );
-
-        return AuthResponse.builder()
-                .accessToken(token)
-                .tokenType("Bearer")
-                .expiresIn(jwtTokenProvider.getExpirationMs())
-                .refreshToken(refreshToken)
-                .refreshExpiresIn(jwtTokenProvider.getRefreshExpirationMs())
-                .userInfo(UserSummaryDto.fromEntity(savedUser))
-                .build();
+        return issueAuthTokens(savedUser);
     }
 
     @Override
@@ -122,44 +104,28 @@ public class AuthServiceImpl implements AuthService {
         user.recordLogin();
         userRepository.save(user);
 
-        // 3. Generate JWT access and refresh tokens
-        String token = jwtTokenProvider.generateToken(authentication);
-        String refreshToken = jwtTokenProvider.generateRefreshToken(
-                user.getId(),
-                user.getUsername(),
-                user.getEmail()
-        );
-
-        return AuthResponse.builder()
-                .accessToken(token)
-                .tokenType("Bearer")
-                .expiresIn(jwtTokenProvider.getExpirationMs())
-                .refreshToken(refreshToken)
-                .refreshExpiresIn(jwtTokenProvider.getRefreshExpirationMs())
-                .userInfo(UserSummaryDto.fromEntity(user))
-                .build();
+        return issueAuthTokens(user);
     }
 
     @Override
     @Transactional
     public AuthResponse refreshToken(com.quicktest.modules.iam.dto.RefreshTokenRequest request) {
         String token = request.getRefreshToken();
-        
-        if (!jwtTokenProvider.validateToken(token)) {
+
+        if (!jwtTokenProvider.validateRefreshToken(token)) {
             throw new AppException("Invalid or expired refresh token", HttpStatus.UNAUTHORIZED);
         }
 
+        io.jsonwebtoken.Claims claims;
         try {
-            // Must have claim type="refresh"
-            String tokenType = jwtTokenProvider.extractAllClaims(token).get("type", String.class);
-            if (!"refresh".equals(tokenType)) {
-                throw new AppException("Provided token is not a refresh token", HttpStatus.UNAUTHORIZED);
-            }
+            claims = jwtTokenProvider.extractRefreshClaims(token);
         } catch (Exception ex) {
             throw new AppException("Invalid token payload", HttpStatus.UNAUTHORIZED);
         }
 
-        java.util.UUID userId = jwtTokenProvider.getUserIdFromToken(token);
+        String userIdStr = claims.get("userId", String.class);
+        java.util.UUID userId = userIdStr != null ? java.util.UUID.fromString(userIdStr)
+                : (claims.getSubject() != null ? java.util.UUID.fromString(claims.getSubject()) : null);
         if (userId == null) {
             throw new AppException("User ID not found in token", HttpStatus.UNAUTHORIZED);
         }
@@ -171,17 +137,39 @@ public class AuthServiceImpl implements AuthService {
             throw new AppException("User is inactive", HttpStatus.FORBIDDEN);
         }
 
-        // Generate new tokens
+        int tokenVersion = claims.get("tokenVersion", Integer.class) != null
+                ? claims.get("tokenVersion", Integer.class)
+                : 0;
+        int currentVersion = user.getTokenVersion() != null ? user.getTokenVersion() : 0;
+        if (tokenVersion != currentVersion) {
+            throw new AppException("Refresh token has been revoked", HttpStatus.UNAUTHORIZED);
+        }
+
+        String familyId = claims.get("familyId", String.class);
+        String presentedJti = claims.getId();
+        String nextJti = java.util.UUID.randomUUID().toString();
+        if (tokenRevocationService != null && familyId != null && presentedJti != null) {
+            boolean rotated = tokenRevocationService.consumeAndRotateRefreshToken(
+                    familyId, presentedJti, nextJti, user.getId(), jwtTokenProvider.getRefreshExpirationMs());
+            if (!rotated) {
+                throw new AppException("Refresh token has been revoked or reused", HttpStatus.UNAUTHORIZED);
+            }
+        }
+
         String newAccessToken = jwtTokenProvider.generateToken(
                 user.getId(),
                 user.getUsername(),
                 user.getEmail(),
-                user.getRole().name()
+                user.getRole().name(),
+                currentVersion
         );
         String newRefreshToken = jwtTokenProvider.generateRefreshToken(
                 user.getId(),
                 user.getUsername(),
-                user.getEmail()
+                user.getEmail(),
+                currentVersion,
+                familyId != null ? familyId : java.util.UUID.randomUUID().toString(),
+                nextJti
         );
 
         return AuthResponse.builder()
@@ -192,6 +180,22 @@ public class AuthServiceImpl implements AuthService {
                 .refreshExpiresIn(jwtTokenProvider.getRefreshExpirationMs())
                 .userInfo(UserSummaryDto.fromEntity(user))
                 .build();
+    }
+
+    @Override
+    public void logout(String accessToken, String refreshToken) {
+        if (tokenRevocationService == null) {
+            return;
+        }
+        if (accessToken != null && !accessToken.isBlank() && jwtTokenProvider.validateAccessToken(accessToken)) {
+            String jti = jwtTokenProvider.getJtiFromToken(accessToken);
+            long remainingMs = jwtTokenProvider.getRemainingExpirationMs(accessToken);
+            tokenRevocationService.revokeAccessToken(jti, remainingMs);
+        }
+        if (refreshToken != null && !refreshToken.isBlank() && jwtTokenProvider.validateRefreshToken(refreshToken)) {
+            io.jsonwebtoken.Claims refreshClaims = jwtTokenProvider.extractRefreshClaims(refreshToken);
+            tokenRevocationService.revokeRefreshFamily(refreshClaims.get("familyId", String.class));
+        }
     }
 
     @Override
@@ -226,6 +230,7 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
+    @AuditLog(module = "AUTH", action = "UPDATE_PASSWORD", logParams = false)
     public void updatePassword(UserDetailsImpl currentUser, UpdatePasswordRequest request) {
         if (currentUser == null) {
             throw new AppException("User is not authenticated", HttpStatus.UNAUTHORIZED);
@@ -262,7 +267,7 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    @AuditLog(module = "AUTH", action = "SSO_LOGIN")
+    @AuditLog(module = "AUTH", action = "SSO_LOGIN", logParams = false)
     public AuthResponse authenticateWithQuickBiteToken(String accessToken) {
         QuickBiteUserClaims claims = quickBiteTokenValidator.validateAndExtractClaims(accessToken);
 
@@ -330,18 +335,34 @@ public class AuthServiceImpl implements AuthService {
         user.recordLogin();
         User savedUser = userRepository.save(user);
 
-        // 4. Issue standard QuickTest tokens for internal operations
+        return issueAuthTokens(savedUser);
+    }
+
+    private AuthResponse issueAuthTokens(User user) {
+        int tokenVersion = user.getTokenVersion() != null ? user.getTokenVersion() : 0;
+        String familyId = java.util.UUID.randomUUID().toString();
+        String refreshJti = java.util.UUID.randomUUID().toString();
+
         String token = jwtTokenProvider.generateToken(
-                savedUser.getId(),
-                savedUser.getUsername(),
-                savedUser.getEmail(),
-                savedUser.getRole().name()
+                user.getId(),
+                user.getUsername(),
+                user.getEmail(),
+                user.getRole().name(),
+                tokenVersion
         );
         String refreshToken = jwtTokenProvider.generateRefreshToken(
-                savedUser.getId(),
-                savedUser.getUsername(),
-                savedUser.getEmail()
+                user.getId(),
+                user.getUsername(),
+                user.getEmail(),
+                tokenVersion,
+                familyId,
+                refreshJti
         );
+
+        if (tokenRevocationService != null) {
+            tokenRevocationService.registerRefreshToken(
+                    familyId, refreshJti, user.getId(), jwtTokenProvider.getRefreshExpirationMs());
+        }
 
         return AuthResponse.builder()
                 .accessToken(token)
@@ -349,13 +370,13 @@ public class AuthServiceImpl implements AuthService {
                 .expiresIn(jwtTokenProvider.getExpirationMs())
                 .refreshToken(refreshToken)
                 .refreshExpiresIn(jwtTokenProvider.getRefreshExpirationMs())
-                .userInfo(UserSummaryDto.fromEntity(savedUser))
+                .userInfo(UserSummaryDto.fromEntity(user))
                 .build();
     }
 
     @Override
     @Transactional
-    @AuditLog(module = "AUTH", action = "SSO_CREDENTIAL_LOGIN")
+    @AuditLog(module = "AUTH", action = "SSO_CREDENTIAL_LOGIN", logParams = false)
     public AuthResponse loginWithQuickBiteCredentials(String username, String password) {
         Map<String, Object> tokenResponse = quickBiteTokenValidator.requestTokenByCredentials(username, password);
         String accessToken = (String) tokenResponse.get("access_token");
@@ -369,7 +390,7 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    @AuditLog(module = "AUTH", action = "SSO_CODE_LOGIN")
+    @AuditLog(module = "AUTH", action = "SSO_CODE_LOGIN", logParams = false)
     public AuthResponse authenticateWithQuickBiteCode(String code, String redirectUri) {
         Map<String, Object> tokenResponse = quickBiteTokenValidator.requestTokenByAuthorizationCode(code, redirectUri);
         String accessToken = (String) tokenResponse.get("access_token");

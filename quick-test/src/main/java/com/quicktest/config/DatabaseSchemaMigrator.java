@@ -24,6 +24,7 @@ public class DatabaseSchemaMigrator implements ApplicationRunner {
             jdbcTemplate.execute("ALTER TABLE violation_logs DROP CONSTRAINT IF EXISTS violation_logs_violation_type_check");
             jdbcTemplate.execute("ALTER TABLE exams ADD COLUMN IF NOT EXISTS is_camera_proctoring_enabled BOOLEAN DEFAULT FALSE");
             jdbcTemplate.execute("ALTER TABLE violation_logs ADD COLUMN IF NOT EXISTS evidence_url TEXT");
+            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0");
             log.info("Synchronized database schema for proctoring and camera proctoring.");
 
             // Create system_configs table if absent
