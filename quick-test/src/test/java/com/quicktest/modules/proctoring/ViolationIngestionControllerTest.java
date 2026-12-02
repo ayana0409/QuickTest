@@ -62,6 +62,9 @@ class ViolationIngestionControllerTest {
     @Mock
     private CloudinaryProperties cloudinaryProperties;
 
+    @Mock
+    private com.quicktest.modules.session.service.CandidateAccessGuard candidateAccessGuard;
+
     @InjectMocks
     private ViolationIngestionController controller;
 
@@ -91,10 +94,13 @@ class ViolationIngestionControllerTest {
         activeAttempt = ExamAttempt.builder()
                 .id(attemptId)
                 .exam(proctoredExam)
+                .guestIdentifier("SV001")
                 .status(AttemptStatus.IN_PROGRESS)
                 .startTime(LocalDateTime.now().minusMinutes(10))
                 .expireAt(LocalDateTime.now().plusMinutes(50))
                 .build();
+
+        lenient().when(redisProctoringService.validateActiveSessionToken(any(), any())).thenReturn(true);
     }
 
     @Test
@@ -124,6 +130,7 @@ class ViolationIngestionControllerTest {
                 .build();
 
         mockMvc.perform(post("/api/session/{attemptId}/proctoring/violation", attemptId)
+                        .header("X-Guest-Identifier", "SV001")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(report)))
                 .andExpect(status().isOk())
@@ -149,12 +156,13 @@ class ViolationIngestionControllerTest {
                 .build();
 
         mockMvc.perform(post("/api/session/{attemptId}/proctoring/violation", attemptId)
+                        .header("X-Guest-Identifier", "SV001")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(report)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400));
 
-        verifyNoInteractions(redisProctoringService);
+        verify(redisProctoringService, never()).recordViolationInMemory(any(), any(), anyInt(), any(), any());
     }
 
     @Test
@@ -168,11 +176,12 @@ class ViolationIngestionControllerTest {
                 .build();
 
         mockMvc.perform(post("/api/session/{attemptId}/proctoring/violation", attemptId)
+                        .header("X-Guest-Identifier", "SV001")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(report)))
                 .andExpect(status().isNotFound());
 
-        verifyNoInteractions(redisProctoringService);
+        verify(redisProctoringService, never()).recordViolationInMemory(any(), any(), anyInt(), any(), any());
     }
 
     @Test
@@ -187,12 +196,13 @@ class ViolationIngestionControllerTest {
                 .build();
 
         mockMvc.perform(post("/api/session/{attemptId}/proctoring/violation", attemptId)
+                        .header("X-Guest-Identifier", "SV001")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(report)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.disqualified").value(false));
 
-        verifyNoInteractions(redisProctoringService);
+        verify(redisProctoringService, never()).recordViolationInMemory(any(), any(), anyInt(), any(), any());
     }
 
     @Test
@@ -204,10 +214,37 @@ class ViolationIngestionControllerTest {
         when(cloudinaryProperties.getCloudName()).thenReturn("test-cloud");
         when(cloudinary.apiSignRequest(anyMap(), eq("test-secret"))).thenReturn("mock-signature");
 
-        mockMvc.perform(get("/api/session/{attemptId}/proctoring/upload-signature", attemptId))
+        mockMvc.perform(get("/api/session/{attemptId}/proctoring/upload-signature", attemptId)
+                        .header("X-Guest-Identifier", "SV001"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.signature").value("mock-signature"))
                 .andExpect(jsonPath("$.data.apiKey").value("test-api-key"))
                 .andExpect(jsonPath("$.data.cloudName").value("test-cloud"));
+    }
+
+    @Test
+    @DisplayName("Should reject anonymous violation request for user-owned attempt (403)")
+    void recordViolation_Forbidden_WhenAnonymousOnUserAttempt() throws Exception {
+        com.quicktest.modules.iam.entity.User owner = com.quicktest.modules.iam.entity.User.builder()
+                .id(UUID.randomUUID())
+                .email("owner@test.com")
+                .build();
+        activeAttempt.setUser(owner);
+        activeAttempt.setGuestIdentifier(null);
+        when(examAttemptRepository.findByIdWithExamAndUser(attemptId)).thenReturn(Optional.of(activeAttempt));
+        doThrow(new org.springframework.security.access.AccessDeniedException("Denied"))
+                .when(candidateAccessGuard).verifyAttemptOwnership(eq(activeAttempt), isNull(), isNull());
+
+        ViolationReportMessage report = ViolationReportMessage.builder()
+                .attemptId(attemptId)
+                .violationType(ViolationType.TAB_SWITCH)
+                .build();
+
+        mockMvc.perform(post("/api/session/{attemptId}/proctoring/violation", attemptId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(report)))
+                .andExpect(status().isForbidden());
+
+        verify(redisProctoringService, never()).recordViolationInMemory(any(), any(), anyInt(), any(), any());
     }
 }
