@@ -43,7 +43,6 @@ public class TeacherProctoringController {
 
     private final ProctoringService proctoringService;
     private final ProctoringQueryService proctoringQueryService;
-    private final QuickNotifyTokenService quickNotifyTokenService;
     private final UserRepository userRepository;
 
     /**
@@ -55,7 +54,8 @@ public class TeacherProctoringController {
             @RequestParam(value = "status", required = false) AttemptStatus status,
             @RequestParam(value = "hasViolation", required = false) Boolean hasViolation,
             @RequestParam(value = "search", required = false) String search,
-            @PageableDefault(size = 24, sort = { "violationCount", "startTime" }, direction = Sort.Direction.DESC) Pageable pageable,
+            @PageableDefault(size = 24, sort = { "violationCount",
+                    "startTime" }, direction = Sort.Direction.DESC) Pageable pageable,
             @AuthenticationPrincipal UserDetailsImpl currentUser) {
 
         User teacher = getAuthenticatedTeacher(currentUser);
@@ -76,18 +76,9 @@ public class TeacherProctoringController {
             @AuthenticationPrincipal UserDetailsImpl currentUser) {
 
         User teacher = getAuthenticatedTeacher(currentUser);
-        String token = quickNotifyTokenService.generateTeacherToken(teacher.getId(), examId);
-        String wsUrl = quickNotifyTokenService.getQuickNotifyWsUrl();
+        Map<String, String> tokenPayload = proctoringService.generateExamRealtimeToken(examId, teacher);
 
-        return ResponseEntity.ok(ApiResponse.success(
-                java.util.Map.of(
-                        "realtimeToken", token,
-                        "realtimeWsUrl", wsUrl,
-                        "token", token,
-                        "wsUrl", wsUrl,
-                        "topic", "exam_monitor_" + examId
-                ),
-                "Realtime token generated successfully"));
+        return ResponseEntity.ok(ApiResponse.success(tokenPayload, "Realtime token generated successfully"));
     }
 
     /**

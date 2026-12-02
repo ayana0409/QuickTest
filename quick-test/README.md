@@ -263,15 +263,15 @@ GET http://localhost:8080/api/admin/system/health
 
 ---
 
-## 9. Tài khoản mặc định (Default Seed Accounts)
+## 9. Tài khoản khởi tạo (Seed Accounts)
 
-Sau khi khởi chạy ứng dụng lần đầu với cơ sở dữ liệu đã nạp sẵn dữ liệu khởi tạo (seed data), bạn có thể sử dụng các tài khoản sau để kiểm thử:
+Chế độ tự động tạo tài khoản Admin khi khởi động (`app.admin.seed.enabled`) mặc định **tắt (`false`)**. Khi cần khởi tạo trên môi trường mới, hãy bật `APP_ADMIN_SEED_ENABLED=true` và truyền mật khẩu mạnh qua biến môi trường `APP_ADMIN_PASSWORD`:
 
-| Vai trò | Email đăng nhập | Tên người dùng | Mật khẩu mặc định |
+| Vai trò | Email đăng nhập | Tên người dùng | Mật khẩu |
 |:---|:---|:---|:---|
-| **Quản trị viên (ADMIN)** | `admin@quicktest.com` | `admin` | `Admin@123` |
-| **Giáo viên (TEACHER)** | `teacher@quicktest.com` | `teacher` | `Teacher@123` |
-| **Sinh viên (STUDENT)** | `student@quicktest.com` | `student` | `Student@123` |
+| **Quản trị viên (ADMIN)** | `admin@quicktest.com` | `admin` | Cấu hình qua `APP_ADMIN_PASSWORD` |
+| **Giáo viên (TEACHER)** | Tự đăng ký / Admin tạo | — | Do người dùng đặt |
+| **Sinh viên (STUDENT)** | Tự đăng ký / Admin tạo | — | Do người dùng đặt |
 
 ---
 

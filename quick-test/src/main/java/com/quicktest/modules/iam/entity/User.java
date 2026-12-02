@@ -1,5 +1,6 @@
 package com.quicktest.modules.iam.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -43,6 +44,7 @@ public class User {
     private String username;
 
     // Nullable for users authenticated via SSO
+    @JsonIgnore
     @Column(nullable = true)
     private String password;
 
@@ -58,6 +60,10 @@ public class User {
 
     @Builder.Default
     private Boolean isActive = true;
+
+    @Column(name = "token_version", nullable = false)
+    @Builder.Default
+    private Integer tokenVersion = 0;
 
     private LocalDateTime lastLoginAt;
 
@@ -123,17 +129,26 @@ public class User {
     }
 
     /**
-     * Domain method: Update user password.
+     * Domain method: Update user password and revoke existing tokens.
      */
     public void updatePassword(String encodedPassword) {
         this.password = encodedPassword;
+        incrementTokenVersion();
     }
 
     /**
-     * Domain method: Deactivate user account.
+     * Domain method: Deactivate user account and revoke existing tokens.
      */
     public void deactivate() {
         this.isActive = false;
+        incrementTokenVersion();
+    }
+
+    /**
+     * Domain method: Increment tokenVersion to invalidate all previously issued JWTs.
+     */
+    public void incrementTokenVersion() {
+        this.tokenVersion = (this.tokenVersion == null ? 0 : this.tokenVersion) + 1;
     }
 
     /**
