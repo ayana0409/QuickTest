@@ -130,11 +130,11 @@ gemini.max-input-tokens-per-minute=50000
 gemini.max-tokens=4000
 gemini.timeout-seconds=60
 
-# Admin User Seed Configuration (auto-creates admin on startup if not present)
-app.admin.seed.enabled=${APP_ADMIN_SEED_ENABLED:true}
+# Admin User Seed Configuration (disabled by default; supply strong password if enabled)
+app.admin.seed.enabled=${APP_ADMIN_SEED_ENABLED:false}
 app.admin.username=${APP_ADMIN_USERNAME:admin}
 app.admin.email=${APP_ADMIN_EMAIL:admin@quicktest.com}
-app.admin.password=${APP_ADMIN_PASSWORD:Admin@123}
+app.admin.password=${APP_ADMIN_PASSWORD:}
 app.admin.full-name=${APP_ADMIN_FULL_NAME:System Administrator}
 
 # Rate Limiting Configuration (Purely externalized - zero changes to business code)
@@ -185,5 +185,5 @@ app.rate-limit.endpoints.moderation-ai.key-type=USER_OR_IP
 # QuickNotify Configuration (Go WebSocket Hub Integration)
 quicknotify.base-url=${QUICKNOTIFY_BASE_URL:http://localhost:8080}
 quicknotify.ws-url=${QUICKNOTIFY_WS_URL:ws://localhost:8080/ws}
-quicknotify.api-key=${QUICKNOTIFY_API_KEY:qn_sec_quicktest_live_2026_key}
-quicknotify.jwt-secret=${QUICKNOTIFY_JWT_SECRET:quicknotify_quicktest_secret_key_2026}
+quicknotify.api-key=${QUICKNOTIFY_API_KEY:}
+quicknotify.jwt-secret=${QUICKNOTIFY_JWT_SECRET:}

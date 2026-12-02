@@ -1,4 +1,4 @@
-{
+﻿{
   "info": {
     "_postman_id": "quicktest-collection-v5",
     "name": "QuickTest",
@@ -168,7 +168,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\r\n    \"username\": \"teacher_bruno\",\r\n    \"email\": \"teacher_bruno@quicktest.com\",\r\n    \"password\": \"Teacher@123\",\r\n    \"fullName\": \"Bruno Teacher\",\r\n    \"role\": \"TEACHER\"\r\n  }",
+              "raw": "{\r\n    \"username\": \"teacher_bruno\",\r\n    \"email\": \"teacher_bruno@quicktest.com\",\r\n    \"password\": \"{{teacherPassword}}\",\r\n    \"fullName\": \"Bruno Teacher\",\r\n    \"role\": \"TEACHER\"\r\n  }",
               "options": {
                 "raw": {
                   "language": "json"
@@ -227,7 +227,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\r\n    \"username\": \"student_bruno\",\r\n    \"email\": \"student_bruno@quicktest.com\",\r\n    \"password\": \"Student@123\",\r\n    \"fullName\": \"Bruno Student\",\r\n    \"role\": \"STUDENT\"\r\n  }",
+              "raw": "{\r\n    \"username\": \"student_bruno\",\r\n    \"email\": \"student_bruno@quicktest.com\",\r\n    \"password\": \"{{studentPassword}}\",\r\n    \"fullName\": \"Bruno Student\",\r\n    \"role\": \"STUDENT\"\r\n  }",
               "options": {
                 "raw": {
                   "language": "json"
@@ -337,7 +337,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\r\n    \"username\": \"teacher_bruno\",\r\n    \"email\": \"teacher_bruno@quicktest.com\",\r\n    \"password\": \"Teacher@123\",\r\n    \"fullName\": \"Duplicate User\",\r\n    \"role\": \"TEACHER\"\r\n  }",
+              "raw": "{\r\n    \"username\": \"teacher_bruno\",\r\n    \"email\": \"teacher_bruno@quicktest.com\",\r\n    \"password\": \"{{teacherPassword}}\",\r\n    \"fullName\": \"Duplicate User\",\r\n    \"role\": \"TEACHER\"\r\n  }",
               "options": {
                 "raw": {
                   "language": "json"
@@ -388,7 +388,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\r\n    \"usernameOrEmail\": \"teacher@quicktest.com\",\r\n    \"password\": \"Teacher@123\"\r\n  }",
+              "raw": "{\r\n    \"usernameOrEmail\": \"teacher@quicktest.com\",\r\n    \"password\": \"{{teacherPassword}}\"\r\n  }",
               "options": {
                 "raw": {
                   "language": "json"
@@ -455,7 +455,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\r\n    \"usernameOrEmail\": \"student@quicktest.com\",\r\n    \"password\": \"Student@123\"\r\n  }",
+              "raw": "{\r\n    \"usernameOrEmail\": \"student@quicktest.com\",\r\n    \"password\": \"{{studentPassword}}\"\r\n  }",
               "options": {
                 "raw": {
                   "language": "json"
@@ -735,7 +735,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const rf = res.data?.data?.refreshToken;",
                   "      if (rf) {",
@@ -6154,7 +6154,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -6260,7 +6260,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'student@quicktest.com',",
-                  "        password: 'Student@123'",
+                  "        password: '{{studentPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -6350,7 +6350,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -6435,7 +6435,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -6530,7 +6530,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -6933,7 +6933,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -7008,7 +7008,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -7149,7 +7149,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -7311,7 +7311,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -7399,7 +7399,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -7476,7 +7476,7 @@
                   "    try {",
                   "      const res = await axios.post(`${baseUrl}/api/auth/login`, {",
                   "        usernameOrEmail: 'teacher@quicktest.com',",
-                  "        password: 'Teacher@123'",
+                  "        password: '{{teacherPassword}}'",
                   "      });",
                   "      const token = res.data?.data?.accessToken || res.data?.data?.token;",
                   "      if (token) {",
@@ -7538,7 +7538,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n    \"usernameOrEmail\": \"admin@quicktest.com\",\n    \"password\": \"Admin@123\"\n  }",
+              "raw": "{\n    \"usernameOrEmail\": \"admin@quicktest.com\",\n    \"password\": \"{{adminPassword}}\"\n  }",
               "options": {
                 "raw": {
                   "language": "json"

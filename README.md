@@ -100,13 +100,15 @@ npm run dev
 
 ---
 
-## 🔑 Tài khoản kiểm thử mặc định (Seed Accounts)
+## 🔑 Tài khoản kiểm thử & Quản trị viên (Seed Accounts)
 
-| Vai trò | Email đăng nhập | Mật khẩu mặc định | Phân quyền |
+> Chế độ tự động tạo tài khoản Admin khi khởi động (`app.admin.seed.enabled`) mặc định **tắt (`false`)**. Để khởi tạo ở môi trường phát triển, hãy đặt `APP_ADMIN_SEED_ENABLED=true` và cung cấp `APP_ADMIN_PASSWORD` (tối thiểu 8 ký tự).
+
+| Vai trò | Email đăng nhập | Ghi chú | Phân quyền |
 |:---|:---|:---|:---|
-| **Quản trị viên (ADMIN)** | `admin@quicktest.com` | `Admin@123` | Toàn quyền Quản trị AI Pool, Users, Logs, Moderation |
-| **Giáo viên (TEACHER)** | `teacher@quicktest.com` | `Teacher@123` | Soạn đề, AI Quiz, Giám sát, Chấm thi |
-| **Sinh viên (STUDENT)** | `student@quicktest.com` | `Student@123` | Làm bài thi, Lịch sử kết quả |
+| **Quản trị viên (ADMIN)** | `admin@quicktest.com` | Cấu hình qua `APP_ADMIN_PASSWORD` | Toàn quyền Quản trị AI Pool, Users, Logs, Moderation |
+| **Giáo viên (TEACHER)** | Tự đăng ký hoặc tạo bởi Admin | — | Soạn đề, AI Quiz, Giám sát, Chấm thi |
+| **Sinh viên (STUDENT)** | Tự đăng ký | — | Làm bài thi, Lịch sử kết quả |
 
 ---
 
