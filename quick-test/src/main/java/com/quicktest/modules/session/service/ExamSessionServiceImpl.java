@@ -50,6 +50,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     private final ExamSubmissionProducer examSubmissionProducer;
     private final QuickNotifyTokenService quickNotifyTokenService;
     private final SimpMessagingTemplate messagingTemplate;
+    private final CandidateAccessGuard candidateAccessGuard;
 
     @Override
     @Transactional
@@ -149,8 +150,6 @@ public class ExamSessionServiceImpl implements ExamSessionService {
         log.debug("Auto-saving draft answer for attemptId: {}, questionId: {}", attemptId, request.getQuestionId());
 
         if (redisProctoringService != null
-                && sessionToken != null
-                && !sessionToken.isBlank()
                 && !redisProctoringService.validateActiveSessionToken(attemptId, sessionToken)) {
             throw new AppException("SESSION_EVICTED: Phiên làm bài đã được chuyển sang thiết bị hoặc trình duyệt khác.",
                     HttpStatus.CONFLICT);
@@ -218,22 +217,33 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     @Override
     public SubmitAcceptedResponse submitExam(UUID attemptId, SubmitExamRequest request, User currentUser,
             String guestIdentifier) {
+        return submitExam(attemptId, request, currentUser, guestIdentifier, null);
+    }
+
+    @Override
+    public SubmitAcceptedResponse submitExam(UUID attemptId, SubmitExamRequest request, User currentUser,
+            String guestIdentifier, String sessionToken) {
         log.info("Ingesting asynchronous exam submission for attempt ID: {}", attemptId);
 
-        // 1. Acquire atomic submission lock on Redis to prevent concurrent/duplicate
-        // submissions
+        if (redisProctoringService != null
+                && !redisProctoringService.validateActiveSessionToken(attemptId, sessionToken)) {
+            throw new AppException("SESSION_EVICTED: Phiên làm bài đã được chuyển sang thiết bị hoặc trình duyệt khác.",
+                    HttpStatus.CONFLICT);
+        }
+
+        // 1. Validate attempt existence and candidate access BEFORE acquiring submission lock
+        ExamAttempt attempt = examAttemptRepository.findByIdWithExam(attemptId)
+                .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
+
+        verifyCandidateAccess(attempt, currentUser, guestIdentifier);
+
+        // 2. Acquire atomic submission lock on Redis to prevent concurrent/duplicate submissions
         boolean lockAcquired = redisExamSessionService.acquireSubmissionLock(attemptId, 300L);
         if (!lockAcquired) {
             throw new AppException("Exam attempt is already being submitted or finalized", HttpStatus.CONFLICT);
         }
 
         try {
-            // 2. Validate attempt existence and access without opening a DB write
-            // transaction
-            ExamAttempt attempt = examAttemptRepository.findByIdWithExam(attemptId)
-                    .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
-
-            verifyCandidateAccess(attempt, currentUser, guestIdentifier);
 
             if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
                 log.info("Exam attempt ID {} is already submitted or finalized (status: {})", attemptId,
@@ -304,9 +314,21 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     public SubmitResultResponse getSubmissionResult(UUID attemptId, User currentUser, String guestIdentifier) {
         log.debug("Polling submission result for attempt ID: {}", attemptId);
 
-        // 1. Check Redis Cache first (< 1ms response, 0 DB query)
+        UUID currentUserId = currentUser != null ? currentUser.getId() : null;
+
+        // 1. Check Redis Cache first, but ALWAYS enforce ownership via cached metadata (0 DB query)
         SubmitResultResponse cachedResult = redisExamSessionService.getCachedSubmissionResult(attemptId);
         if (cachedResult != null) {
+            AttemptMetadataDto cachedMeta = redisExamSessionService.getAttemptMetadata(attemptId);
+            if (cachedMeta != null) {
+                verifyCandidateAccess(cachedMeta.getUserId(), cachedMeta.getGuestIdentifier(), currentUserId, guestIdentifier);
+                return cachedResult;
+            }
+            // Fallback to PostgreSQL for ownership check if metadata cache missed, then backfill metadata
+            ExamAttempt attemptForAuth = examAttemptRepository.findByIdWithExam(attemptId)
+                    .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
+            verifyCandidateAccess(attemptForAuth, currentUser, guestIdentifier);
+            cacheAttemptMetadataSnapshot(attemptForAuth, 60L);
             return cachedResult;
         }
 
@@ -315,6 +337,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                 .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
 
         verifyCandidateAccess(attempt, currentUser, guestIdentifier);
+        cacheAttemptMetadataSnapshot(attempt, 60L);
 
         boolean isGuest = attempt.getUser() == null;
         String candidateName = isGuest
@@ -600,14 +623,45 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     }
 
     private void verifyCandidateAccess(ExamAttempt attempt, User currentUser, String guestIdentifier) {
-        if (attempt.getUser() != null) {
-            if (currentUser == null || !attempt.getUser().getId().equals(currentUser.getId())) {
+        UUID currentUserId = currentUser != null ? currentUser.getId() : null;
+        UUID attemptUserId = attempt.getUser() != null ? attempt.getUser().getId() : null;
+        verifyCandidateAccess(attemptUserId, attempt.getGuestIdentifier(), currentUserId, guestIdentifier);
+    }
+
+    private void verifyCandidateAccess(UUID attemptUserId, String attemptGuestId, UUID currentUserId, String guestIdentifier) {
+        if (candidateAccessGuard != null) {
+            candidateAccessGuard.verifyAttemptOwnership(attemptUserId, attemptGuestId, currentUserId, guestIdentifier);
+            return;
+        }
+        if (attemptUserId != null) {
+            if (currentUserId == null || !attemptUserId.equals(currentUserId)) {
                 throw new AccessDeniedException("You do not have permission to access this exam attempt");
             }
         } else {
-            if (guestIdentifier != null && !guestIdentifier.trim().equalsIgnoreCase(attempt.getGuestIdentifier())) {
-                throw new AccessDeniedException("Guest identifier does not match this exam attempt");
+            if (guestIdentifier == null || guestIdentifier.isBlank()
+                    || attemptGuestId == null || attemptGuestId.isBlank()
+                    || !guestIdentifier.trim().equalsIgnoreCase(attemptGuestId.trim())) {
+                throw new AccessDeniedException("Guest identifier is required and does not match this exam attempt");
             }
+        }
+    }
+
+    private void cacheAttemptMetadataSnapshot(ExamAttempt attempt, long ttlMinutes) {
+        if (attempt == null || attempt.getId() == null) {
+            return;
+        }
+        try {
+            AttemptMetadataDto metadata = AttemptMetadataDto.builder()
+                    .attemptId(attempt.getId())
+                    .examId(attempt.getExam() != null ? attempt.getExam().getId() : null)
+                    .userId(attempt.getUser() != null ? attempt.getUser().getId() : null)
+                    .guestIdentifier(attempt.getGuestIdentifier())
+                    .expireAt(attempt.getExpireAt())
+                    .status(attempt.getStatus())
+                    .build();
+            redisExamSessionService.cacheAttemptMetadata(attempt.getId(), metadata, ttlMinutes);
+        } catch (Exception ex) {
+            log.debug("Failed to cache attempt metadata for attemptId={}: {}", attempt.getId(), ex.getMessage());
         }
     }
 

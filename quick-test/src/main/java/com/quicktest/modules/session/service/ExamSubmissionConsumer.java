@@ -9,6 +9,7 @@ import com.quicktest.modules.assessment.repository.QuestionRepository;
 import com.quicktest.modules.proctoring.dto.ViolationItemRedisDto;
 import com.quicktest.modules.proctoring.entity.ViolationLog;
 import com.quicktest.modules.proctoring.service.RedisProctoringService;
+import com.quicktest.modules.session.dto.AttemptMetadataDto;
 import com.quicktest.modules.session.dto.QuestionGradingDto;
 import com.quicktest.modules.session.dto.SaveAnswerRequest;
 import com.quicktest.modules.session.dto.SubmissionMessage;
@@ -250,6 +251,13 @@ public class ExamSubmissionConsumer {
                     .build();
 
             redisExamSessionService.cacheSubmissionResult(attemptId, resultResponse, 60L);
+            redisExamSessionService.cacheAttemptMetadata(attemptId, AttemptMetadataDto.builder()
+                    .attemptId(attemptId)
+                    .examId(message.getExamId())
+                    .userId(message.getUserId())
+                    .guestIdentifier(message.getGuestIdentifier())
+                    .status(finalStatus)
+                    .build(), 60L);
 
             // 6. Cleanup Redis draft answers, locks, and violation keys
             redisExamSessionService.clearDraftAnswers(attemptId);
