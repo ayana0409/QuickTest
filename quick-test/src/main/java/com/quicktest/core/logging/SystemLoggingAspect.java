@@ -49,9 +49,9 @@ public class SystemLoggingAspect {
     /**
      * Intercept standard CRUD methods in Service implementations that are not explicitly annotated.
      */
-    @Around("execution(* com.quicktest.modules..service.*ServiceImpl.create*(..)) || " +
+    @Around("(execution(* com.quicktest.modules..service.*ServiceImpl.create*(..)) || " +
             "execution(* com.quicktest.modules..service.*ServiceImpl.update*(..)) || " +
-            "execution(* com.quicktest.modules..service.*ServiceImpl.delete*(..)) && " +
+            "execution(* com.quicktest.modules..service.*ServiceImpl.delete*(..))) && " +
             "!@annotation(com.quicktest.core.logging.AuditLog)")
     public Object logServiceCrudMethod(ProceedingJoinPoint joinPoint) throws Throwable {
         return processAndLog(joinPoint, null, null, null);
@@ -235,6 +235,18 @@ public class SystemLoggingAspect {
                 sanitizedRegister.put("fullName", registerRequest.getFullName());
                 sanitizedRegister.put("password", "***MASKED***");
                 params.put(paramName, sanitizedRegister);
+            } else if (arg instanceof com.quicktest.modules.iam.entity.User userArg) {
+                Map<String, Object> safeUser = new LinkedHashMap<>();
+                safeUser.put("id", userArg.getId());
+                safeUser.put("username", userArg.getUsername());
+                safeUser.put("role", userArg.getRole());
+                params.put(paramName, safeUser);
+            } else if (arg instanceof UserDetailsImpl userDetailsArg) {
+                Map<String, Object> safePrincipal = new LinkedHashMap<>();
+                safePrincipal.put("id", userDetailsArg.getId());
+                safePrincipal.put("username", userDetailsArg.getUsername());
+                safePrincipal.put("role", userDetailsArg.getRole());
+                params.put(paramName, safePrincipal);
             } else {
                 params.put(paramName, arg);
             }
