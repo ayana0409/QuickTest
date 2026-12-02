@@ -348,7 +348,7 @@ class TeacherGradingServiceTest {
                 assertEquals(AttemptStatus.SUBMITTED, awaitingAttempt.getStatus());
                 assertEquals(9.5, awaitingAttempt.getTotalScore());
                 verify(examAttemptRepository, times(1)).save(awaitingAttempt);
-                verify(redisExamSessionService, times(1)).cacheSubmissionResult(eq(attemptId), any(), eq(86400L));
+                verify(redisExamSessionService, times(1)).cacheSubmissionResult(eq(attemptId), any(), eq(1440L));
         }
 
         @Test

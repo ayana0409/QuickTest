@@ -293,10 +293,11 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
                 }
 
             } catch (Exception e) {
+                String safeMsg = sanitizeErrorMessage(e.getMessage());
                 log.warn("[GeminiRotation] Network or connection error on slot {} [{}:{}]: {}. Rotating to next slot.",
-                        idx, slot.getMaskedKey(), slot.getModelName(), e.getMessage());
+                        idx, slot.getMaskedKey(), slot.getModelName(), safeMsg);
                 slot.markExhausted(10_000); // 10s cooldown for transient connection issue
-                aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(), "Network Error: " + e.getMessage(), 10);
+                aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(), "Network Error: " + safeMsg, 10);
             }
         }
 
@@ -324,10 +325,9 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
      * Executes the HTTP POST request to Google Gemini generateContent API for a given slot.
      */
     private String callGeminiApi(GeminiModelSlot slot, String prompt, double temperature, int maxOutputTokens) {
-        String url = String.format("%s/%s:generateContent?key=%s",
+        String url = String.format("%s/%s:generateContent",
                 poolProperties.getBaseUrl(),
-                slot.getModelName(),
-                slot.getApiKey());
+                slot.getModelName());
 
         Map<String, Object> requestPayload = Map.of(
                 "contents", List.of(
@@ -342,10 +342,20 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
 
         return restClient.post()
                 .uri(url)
+                .header("x-goog-api-key", slot.getApiKey())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(requestPayload)
                 .retrieve()
                 .body(String.class);
+    }
+
+    private String sanitizeErrorMessage(String message) {
+        if (message == null || message.isBlank()) {
+            return "Unknown error";
+        }
+        return message
+                .replaceAll("(?i)(key|api[_-]?key)=[^&\\s]+", "$1=***MASKED***")
+                .replaceAll("AIza[0-9A-Za-z\\-_]{20,}", "***MASKED_API_KEY***");
     }
 
     /**

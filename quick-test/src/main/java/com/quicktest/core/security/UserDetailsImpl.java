@@ -33,6 +33,7 @@ public class UserDetailsImpl implements UserDetails {
     private final String password;
 
     private final Boolean isActive;
+    private final Integer tokenVersion;
     private final Collection<? extends GrantedAuthority> authorities;
 
     /**
@@ -50,7 +51,8 @@ public class UserDetailsImpl implements UserDetails {
                 .fullName(user.getFullName())
                 .role(user.getRole())
                 .password(user.getPassword())
-                .isActive(user.getIsActive() != null ? user.getIsActive() : true)
+                .isActive(Boolean.TRUE.equals(user.getIsActive()))
+                .tokenVersion(user.getTokenVersion() != null ? user.getTokenVersion() : 0)
                 .authorities(authorities)
                 .build();
     }

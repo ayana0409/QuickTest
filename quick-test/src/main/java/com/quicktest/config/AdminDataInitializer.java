@@ -26,7 +26,7 @@ public class AdminDataInitializer implements CommandLineRunner {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
-    @Value("${app.admin.seed.enabled:true}")
+    @Value("${app.admin.seed.enabled:false}")
     private boolean seedEnabled;
 
     @Value("${app.admin.username:admin}")
@@ -35,7 +35,7 @@ public class AdminDataInitializer implements CommandLineRunner {
     @Value("${app.admin.email:admin@quicktest.com}")
     private String adminEmail;
 
-    @Value("${app.admin.password:Admin@123}")
+    @Value("${app.admin.password:}")
     private String adminPassword;
 
     @Value("${app.admin.full-name:System Administrator}")
@@ -46,6 +46,11 @@ public class AdminDataInitializer implements CommandLineRunner {
         if (!seedEnabled) {
             log.info("[ADMIN SEEDER] Admin seeding is disabled by configuration");
             return;
+        }
+
+        if (adminPassword == null || adminPassword.isBlank() || !isStrongPassword(adminPassword.trim())) {
+            throw new IllegalStateException(
+                    "[ADMIN SEEDER] app.admin.seed.enabled=true requires a strong 'app.admin.password' (min 8 chars, mixed case + digit).");
         }
 
         boolean adminExists = userRepository.existsByRole(Role.ADMIN);
@@ -75,5 +80,15 @@ public class AdminDataInitializer implements CommandLineRunner {
         log.info("  -> Email:    {}", adminEmail);
         log.info("  -> Role:     ROLE_ADMIN");
         log.info("========================================================================");
+    }
+
+    private boolean isStrongPassword(String password) {
+        if (password.length() < 8 || password.equalsIgnoreCase(adminUsername) || password.equalsIgnoreCase(adminEmail)) {
+            return false;
+        }
+        boolean hasUpper = password.chars().anyMatch(Character::isUpperCase);
+        boolean hasLower = password.chars().anyMatch(Character::isLowerCase);
+        boolean hasDigit = password.chars().anyMatch(Character::isDigit);
+        return hasUpper && hasLower && hasDigit;
     }
 }

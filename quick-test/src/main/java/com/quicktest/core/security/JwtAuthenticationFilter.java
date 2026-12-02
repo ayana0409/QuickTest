@@ -28,6 +28,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtTokenProvider jwtTokenProvider;
     private final UserDetailsServiceImpl userDetailsService;
+    private final TokenRevocationService tokenRevocationService;
     private final com.quicktest.core.security.sso.QuickBiteTokenValidator quickBiteTokenValidator;
     private final com.quicktest.modules.iam.repository.UserRepository userRepository;
 
@@ -38,19 +39,32 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         try {
             String jwt = parseJwt(request);
             if (jwt != null) {
-                // 1. Try local QuickTest HMAC JWT validation
-                if (jwtTokenProvider.validateToken(jwt)) {
-                    String username = jwtTokenProvider.getUsernameFromToken(jwt);
-                    UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+                // 1. Try local QuickTest HMAC access token validation (rejects refresh tokens)
+                if (jwtTokenProvider.validateAccessToken(jwt)) {
+                    String jti = jwtTokenProvider.getJtiFromToken(jwt);
+                    if (tokenRevocationService == null || !tokenRevocationService.isAccessTokenRevoked(jti)) {
+                        java.util.UUID userId = jwtTokenProvider.getUserIdFromToken(jwt);
+                        int tokenVersion = jwtTokenProvider.getTokenVersionFromToken(jwt);
+                        UserDetailsImpl userDetails = userId != null
+                                ? userDetailsService.loadUserById(userId)
+                                : (UserDetailsImpl) userDetailsService.loadUserByUsername(jwtTokenProvider.getUsernameFromToken(jwt));
 
-                    UsernamePasswordAuthenticationToken authentication =
-                            new UsernamePasswordAuthenticationToken(
-                                    userDetails,
-                                    null,
-                                    userDetails.getAuthorities()
-                            );
-                    authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                        int currentVersion = userDetails.getTokenVersion() != null ? userDetails.getTokenVersion() : 0;
+                        if (userDetails.isEnabled() && tokenVersion == currentVersion) {
+                            UsernamePasswordAuthenticationToken authentication =
+                                    new UsernamePasswordAuthenticationToken(
+                                            userDetails,
+                                            null,
+                                            userDetails.getAuthorities()
+                                    );
+                            authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                            SecurityContextHolder.getContext().setAuthentication(authentication);
+                        } else {
+                            log.debug("Rejected JWT for disabled or token-version-revoked userId={}", userId);
+                        }
+                    } else {
+                        log.debug("Rejected blacklisted access token jti={}", jti);
+                    }
                 }
                 // 2. Fallback to QuickBite Identity OpenIddict JWT validation (Resource Server mode)
                 else if (quickBiteTokenValidator.isSsoEnabled() && quickBiteTokenValidator.isQuickBiteToken(jwt)) {

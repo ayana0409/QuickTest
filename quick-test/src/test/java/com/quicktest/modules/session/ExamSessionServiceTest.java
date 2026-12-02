@@ -65,6 +65,9 @@ class ExamSessionServiceTest {
         private SimpMessagingTemplate messagingTemplate;
 
         @Mock
+        private com.quicktest.modules.session.service.CandidateAccessGuard candidateAccessGuard;
+
+        @Mock
         private QuickNotifyTokenService quickNotifyTokenService;
 
         @Mock
@@ -113,6 +116,38 @@ class ExamSessionServiceTest {
                                 .startTime(LocalDateTime.now().minusHours(1))
                                 .endTime(LocalDateTime.now().plusHours(2))
                                 .build();
+
+                publishedExam.setShowResultsToStudents(true);
+                lenient().when(redisProctoringService.validateActiveSessionToken(any(), any())).thenReturn(true);
+                lenient().doAnswer(invocation -> {
+                        ExamAttempt a = invocation.getArgument(0);
+                        UUID uid = invocation.getArgument(1);
+                        String gid = invocation.getArgument(2);
+                        if (a.getUser() != null) {
+                                if (uid == null || !a.getUser().getId().equals(uid)) {
+                                        throw new org.springframework.security.access.AccessDeniedException("Denied");
+                                }
+                        } else if (gid == null || gid.isBlank() || a.getGuestIdentifier() == null
+                                        || !gid.trim().equalsIgnoreCase(a.getGuestIdentifier().trim())) {
+                                throw new org.springframework.security.access.AccessDeniedException("Denied");
+                        }
+                        return null;
+                }).when(candidateAccessGuard).verifyAttemptOwnership(any(ExamAttempt.class), any(), any());
+                lenient().doAnswer(invocation -> {
+                        UUID attemptUid = invocation.getArgument(0);
+                        String attemptGid = invocation.getArgument(1);
+                        UUID uid = invocation.getArgument(2);
+                        String gid = invocation.getArgument(3);
+                        if (attemptUid != null) {
+                                if (uid == null || !attemptUid.equals(uid)) {
+                                        throw new org.springframework.security.access.AccessDeniedException("Denied");
+                                }
+                        } else if (gid == null || gid.isBlank() || attemptGid == null
+                                        || !gid.trim().equalsIgnoreCase(attemptGid.trim())) {
+                                throw new org.springframework.security.access.AccessDeniedException("Denied");
+                        }
+                        return null;
+                }).when(candidateAccessGuard).verifyAttemptOwnership(any(), any(), any(), any());
 
                 // 1. Single Choice Question
                 singleChoiceQ = Question.builder()
@@ -509,6 +544,13 @@ class ExamSessionServiceTest {
         @DisplayName("submitExam should throw CONFLICT when submission lock is already acquired")
         void submitExam_ThrowsConflict_WhenLockAlreadyAcquired() {
                 UUID attemptId = UUID.randomUUID();
+                ExamAttempt attempt = ExamAttempt.builder()
+                                .id(attemptId)
+                                .exam(publishedExam)
+                                .user(studentUser)
+                                .status(AttemptStatus.IN_PROGRESS)
+                                .build();
+                when(examAttemptRepository.findByIdWithExam(attemptId)).thenReturn(Optional.of(attempt));
                 when(redisExamSessionService.acquireSubmissionLock(attemptId, 300L)).thenReturn(false);
 
                 AppException ex = assertThrows(AppException.class,
@@ -578,6 +620,11 @@ class ExamSessionServiceTest {
                                 .build();
 
                 when(redisExamSessionService.getCachedSubmissionResult(attemptId)).thenReturn(cachedResult);
+                when(redisExamSessionService.getAttemptMetadata(attemptId)).thenReturn(
+                                AttemptMetadataDto.builder()
+                                                .attemptId(attemptId)
+                                                .userId(studentUser.getId())
+                                                .build());
 
                 SubmitResultResponse result = examSessionService.getSubmissionResult(attemptId, studentUser, null);
 
@@ -632,7 +679,8 @@ class ExamSessionServiceTest {
                 assertNotNull(result);
                 assertFalse(result.getShowResultsToStudents());
                 assertNull(result.getTotalScore());
-                assertTrue(result.getMessage().contains("withheld") || result.getMessage().contains("integrity"));
+                assertTrue(result.getMessage().contains("không được giáo viên công bố")
+                                || result.getMessage().contains("withheld"));
                 assertEquals(AttemptStatus.SUBMITTED, result.getStatus());
                 publishedExam.setShowResultsToStudents(true);
         }
@@ -682,5 +730,52 @@ class ExamSessionServiceTest {
                 assertEquals(HttpStatus.CONFLICT, ex.getStatus());
                 assertTrue(ex.getMessage().contains("SESSION_EVICTED"));
                 verify(redisExamSessionService, never()).saveDraftAnswer(any(), any(), any(), anyLong());
+        }
+
+        @Test
+        @DisplayName("Guest cannot access resume/save/result when guestIdentifier is null or blank")
+        void guestAccess_Denied_WhenGuestIdentifierMissing() {
+                UUID attemptId = UUID.randomUUID();
+                ExamAttempt guestAttempt = ExamAttempt.builder()
+                                .id(attemptId)
+                                .exam(publishedExam)
+                                .guestIdentifier("SV001")
+                                .status(AttemptStatus.IN_PROGRESS)
+                                .expireAt(LocalDateTime.now().plusMinutes(30))
+                                .build();
+
+                when(examAttemptRepository.findByIdWithExam(attemptId)).thenReturn(Optional.of(guestAttempt));
+
+                assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                                () -> examSessionService.resumeExam(attemptId, null, null));
+                assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                                () -> examSessionService.saveDraft(attemptId,
+                                                SaveAnswerRequest.builder().questionId(singleChoiceQ.getId()).build(),
+                                                null, "   ", null));
+                assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                                () -> examSessionService.getSubmissionResult(attemptId, null, null));
+        }
+
+        @Test
+        @DisplayName("getSubmissionResult must reject cached result if caller does not own attempt")
+        void getSubmissionResult_Denied_OnCacheHitForWrongUser() {
+                UUID attemptId = UUID.randomUUID();
+                SubmitResultResponse cachedResult = SubmitResultResponse.builder()
+                                .attemptId(attemptId)
+                                .status(AttemptStatus.SUBMITTED)
+                                .totalScore(9.5)
+                                .build();
+
+                when(redisExamSessionService.getCachedSubmissionResult(attemptId)).thenReturn(cachedResult);
+                when(redisExamSessionService.getAttemptMetadata(attemptId)).thenReturn(
+                                AttemptMetadataDto.builder()
+                                                .attemptId(attemptId)
+                                                .userId(studentUser.getId())
+                                                .build());
+
+                assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                                () -> examSessionService.getSubmissionResult(attemptId, otherStudent, null));
+                assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                                () -> examSessionService.getSubmissionResult(attemptId, null, null));
         }
 }

@@ -50,6 +50,9 @@ class QuickBiteSsoTest {
         private JwtTokenProvider jwtTokenProvider;
 
         @Mock
+        private com.quicktest.core.security.TokenRevocationService tokenRevocationService;
+
+        @Mock
         private QuickBiteTokenValidator quickBiteTokenValidator;
 
         private AuthServiceImpl authService;
@@ -64,6 +67,7 @@ class QuickBiteSsoTest {
                                 passwordEncoder,
                                 authenticationManager,
                                 jwtTokenProvider,
+                                tokenRevocationService,
                                 quickBiteTokenValidator);
 
                 AuthController authController = new AuthController(authService);
@@ -177,8 +181,8 @@ class QuickBiteSsoTest {
                                 .build();
 
                 when(userRepository.save(any(User.class))).thenReturn(savedUser);
-                when(jwtTokenProvider.generateToken(any(), any(), any(), any())).thenReturn("quicktest-jwt");
-                when(jwtTokenProvider.generateRefreshToken(any(), any(), any())).thenReturn("quicktest-refresh");
+                when(jwtTokenProvider.generateToken(any(), any(), any(), any(), anyInt())).thenReturn("quicktest-jwt");
+                when(jwtTokenProvider.generateRefreshToken(any(), any(), any(), anyInt(), any(), any())).thenReturn("quicktest-refresh");
                 when(jwtTokenProvider.getExpirationMs()).thenReturn(86400000L);
                 when(jwtTokenProvider.getRefreshExpirationMs()).thenReturn(604800000L);
 
@@ -218,8 +222,8 @@ class QuickBiteSsoTest {
 
                 when(userRepository.findBySsoSubjectId("test-sub-123")).thenReturn(Optional.of(existingUser));
                 when(userRepository.save(any(User.class))).thenReturn(existingUser);
-                when(jwtTokenProvider.generateToken(any(), any(), any(), any())).thenReturn("jwt-123");
-                when(jwtTokenProvider.generateRefreshToken(any(), any(), any())).thenReturn("ref-123");
+                when(jwtTokenProvider.generateToken(any(), any(), any(), any(), anyInt())).thenReturn("jwt-123");
+                when(jwtTokenProvider.generateRefreshToken(any(), any(), any(), anyInt(), any(), any())).thenReturn("ref-123");
 
                 mockMvc.perform(post("/api/auth/sso/quickbite")
                                 .contentType(MediaType.APPLICATION_JSON)

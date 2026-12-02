@@ -103,7 +103,7 @@ public class AdminServiceImpl implements AdminService {
     @Transactional
     // Evict dashboard cache: user count metrics change after a new user is created
     @CacheEvict(value = CacheConfig.CACHE_ADMIN_DASHBOARD, key = "'global'")
-    @AuditLog(module = "ADMIN", action = "CREATE_USER")
+    @AuditLog(module = "ADMIN", action = "CREATE_USER", logParams = false)
     public AdminUserSummaryResponse createUser(AdminCreateUserRequest request) {
         String username = request.getUsername().trim();
         String email = request.getEmail().trim().toLowerCase();
@@ -168,7 +168,7 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     @Transactional
-    @AuditLog(module = "ADMIN", action = "RESET_USER_PASSWORD")
+    @AuditLog(module = "ADMIN", action = "RESET_USER_PASSWORD", logParams = false)
     public void resetUserPassword(UUID userId, AdminResetPasswordRequest request) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));

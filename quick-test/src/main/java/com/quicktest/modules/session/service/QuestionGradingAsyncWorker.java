@@ -10,6 +10,7 @@ import com.quicktest.modules.assessment.entity.Question;
 import com.quicktest.modules.assessment.repository.QuestionRepository;
 import com.quicktest.modules.session.dto.AiBatchGradingResultDto;
 import com.quicktest.modules.session.dto.AiSingleGradeDto;
+import com.quicktest.modules.session.dto.AttemptMetadataDto;
 import com.quicktest.modules.session.dto.SubmitResultResponse;
 import com.quicktest.modules.session.entity.AttemptStatus;
 import com.quicktest.modules.session.entity.CandidateAnswer;
@@ -319,7 +320,15 @@ public class QuestionGradingAsyncWorker {
                                 ? "Bài thi đã được nộp và hoàn tất chấm điểm tự động."
                                 : "Bài thi đã nộp thành công và đang chờ giáo viên chấm phần tự luận.")
                         .build();
-                redisExamSessionService.cacheSubmissionResult(attempt.getId(), cachedResult, 86400L);
+                redisExamSessionService.cacheSubmissionResult(attempt.getId(), cachedResult, 1440L);
+                redisExamSessionService.cacheAttemptMetadata(attempt.getId(), AttemptMetadataDto.builder()
+                        .attemptId(attempt.getId())
+                        .examId(attempt.getExam() != null ? attempt.getExam().getId() : null)
+                        .userId(attempt.getUser() != null ? attempt.getUser().getId() : null)
+                        .guestIdentifier(attempt.getGuestIdentifier())
+                        .expireAt(attempt.getExpireAt())
+                        .status(attempt.getStatus())
+                        .build(), 1440L);
             } catch (Exception e) {
                 log.warn("Could not synchronize attempt {} to Redis cache: {}", attemptId, e.getMessage());
             }

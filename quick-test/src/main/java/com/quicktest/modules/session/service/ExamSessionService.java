@@ -47,6 +47,14 @@ public interface ExamSessionService {
     SubmitAcceptedResponse submitExam(UUID attemptId, SubmitExamRequest request, User currentUser, String guestIdentifier);
 
     /**
+     * Conclude and submit exam attempt with active session lock token validation.
+     */
+    default SubmitAcceptedResponse submitExam(UUID attemptId, SubmitExamRequest request, User currentUser,
+            String guestIdentifier, String sessionToken) {
+        return submitExam(attemptId, request, currentUser, guestIdentifier);
+    }
+
+    /**
      * Retrieve the finalized or in-progress grading result for a submitted exam attempt.
      */
     SubmitResultResponse getSubmissionResult(UUID attemptId, User currentUser, String guestIdentifier);

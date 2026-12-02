@@ -42,7 +42,7 @@ public class WebSocketHandshakeInterceptor implements HandshakeInterceptor {
                 if (pair.length == 2 && "token".equalsIgnoreCase(pair[0])) {
                     try {
                         String token = URLDecoder.decode(pair[1], StandardCharsets.UTF_8);
-                        if (jwtTokenProvider.validateToken(token)) {
+                        if (jwtTokenProvider.validateAccessToken(token)) {
                             attributes.put("token", token);
                             UUID userId = jwtTokenProvider.getUserIdFromToken(token);
                             String username = jwtTokenProvider.getUsernameFromToken(token);

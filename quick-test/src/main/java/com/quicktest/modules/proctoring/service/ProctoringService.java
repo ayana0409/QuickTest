@@ -23,6 +23,22 @@ public interface ProctoringService {
     ViolationAlertMessage recordViolation(UUID attemptId, ViolationReportMessage report, UUID authenticatedUserId);
 
     /**
+     * Record a telemetry violation reported from candidate client (authenticated or guest).
+     */
+    default ViolationAlertMessage recordViolation(
+            UUID attemptId,
+            ViolationReportMessage report,
+            UUID authenticatedUserId,
+            String guestIdentifier) {
+        return recordViolation(attemptId, report, authenticatedUserId);
+    }
+
+    /**
+     * Generate a QuickNotify JWT realtime token for a teacher/admin after verifying exam ownership.
+     */
+    java.util.Map<String, String> generateExamRealtimeToken(UUID examId, User currentTeacher);
+
+    /**
      * Retrieve paginated monitoring list of candidates for an exam.
      */
     PageResponse<AttemptMonitorResponse> getExamMonitoring(

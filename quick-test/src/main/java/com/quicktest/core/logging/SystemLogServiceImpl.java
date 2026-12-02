@@ -1,6 +1,10 @@
 package com.quicktest.core.logging;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.quicktest.core.exception.ResourceNotFoundException;
 import com.quicktest.modules.admin.dto.AdminSystemLogDetailResponse;
 import com.quicktest.modules.admin.dto.AdminSystemLogMetadataResponse;
@@ -50,7 +54,7 @@ public class SystemLogServiceImpl implements SystemLogService {
 
     private static final int MAX_DETAILS_LENGTH = 10_000;
     private static final Pattern SENSITIVE_KEY_PATTERN = Pattern
-            .compile("(?i)(password|secret|token|credential|authorization|accesstoken|refreshtoken)");
+            .compile("(?i)(password|passwd|pwd|secret|token|credential|authorization|api[_-]?key|private[_-]?key|accesstoken|refreshtoken|^code$|auth[_-]?code)");
 
     private final SystemLogRepository systemLogRepository;
     private final ObjectMapper objectMapper;
@@ -115,21 +119,17 @@ public class SystemLogServiceImpl implements SystemLogService {
             }
             return json;
         } catch (Exception e) {
-            // Fallback to simple toString if JSON serialization encounters unexpected types
-            String str = String.valueOf(object);
-            if (str.length() > MAX_DETAILS_LENGTH) {
-                return str.substring(0, MAX_DETAILS_LENGTH) + "... [TRUNCATED]";
-            }
-            return str;
+            log.warn("[AuditLog] Failed to serialize audit details safely: {}", e.getMessage());
+            return "[UNSERIALIZABLE_DETAILS]";
         }
     }
 
     /**
-     * Recursively sanitizes objects to filter out binary streams, servlets, and
-     * mask credentials.
+     * Recursively sanitizes objects (including POJOs/DTOs via JsonNode) to filter out
+     * binary streams, servlets, and mask credentials.
      */
     private Object sanitizeObject(Object obj, int depth) {
-        if (obj == null || depth > 4) {
+        if (obj == null || depth > 5) {
             return null;
         }
 
@@ -172,7 +172,42 @@ public class SystemLogServiceImpl implements SystemLogService {
             return sanitizedList;
         }
 
-        return obj;
+        if (obj instanceof String || obj instanceof Number || obj instanceof Boolean || obj instanceof Enum<?>) {
+            return obj;
+        }
+
+        try {
+            JsonNode tree = objectMapper.valueToTree(obj);
+            return sanitizeJsonNode(tree, depth + 1);
+        } catch (Exception ex) {
+            return "[" + obj.getClass().getSimpleName() + "]";
+        }
+    }
+
+    private JsonNode sanitizeJsonNode(JsonNode node, int depth) {
+        if (node == null || depth > 6) {
+            return null;
+        }
+        if (node instanceof ObjectNode objectNode) {
+            ObjectNode copy = objectMapper.createObjectNode();
+            objectNode.fields().forEachRemaining(entry -> {
+                String key = entry.getKey();
+                if (SENSITIVE_KEY_PATTERN.matcher(key).find()) {
+                    copy.set(key, TextNode.valueOf("***MASKED***"));
+                } else {
+                    copy.set(key, sanitizeJsonNode(entry.getValue(), depth + 1));
+                }
+            });
+            return copy;
+        }
+        if (node instanceof ArrayNode arrayNode) {
+            ArrayNode copy = objectMapper.createArrayNode();
+            for (JsonNode item : arrayNode) {
+                copy.add(sanitizeJsonNode(item, depth + 1));
+            }
+            return copy;
+        }
+        return node;
     }
 
     @Transactional(readOnly = true)

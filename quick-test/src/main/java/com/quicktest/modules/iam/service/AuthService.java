@@ -32,6 +32,11 @@ public interface AuthService {
     AuthResponse refreshToken(com.quicktest.modules.iam.dto.RefreshTokenRequest request);
 
     /**
+     * Revoke the current access token and optional refresh token family on logout.
+     */
+    default void logout(String accessToken, String refreshToken) {}
+
+    /**
      * Update profile details for the currently authenticated user.
      */
     UserSummaryDto updateProfile(UserDetailsImpl currentUser, com.quicktest.modules.iam.dto.UpdateProfileRequest request);

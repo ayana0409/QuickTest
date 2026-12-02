@@ -1,6 +1,7 @@
 package com.quicktest.modules.admin.service;
 
 import com.quicktest.core.exception.ResourceNotFoundException;
+import com.quicktest.core.logging.AuditLog;
 import com.quicktest.core.service.AiMetricsRedisService;
 import com.quicktest.core.service.GeminiRotationService;
 import com.quicktest.modules.admin.dto.*;
@@ -82,6 +83,7 @@ public class AdminAiServiceImpl implements AdminAiService {
 
     @Override
     @Transactional
+    @AuditLog(module = "ADMIN_AI", action = "CREATE_AI_KEY", logParams = false)
     public AiKeyResponse createKey(AiKeyCreateRequest request) {
         AiApiKey keyEntity = AiApiKey.builder()
                 .name(request.getName().trim())
@@ -112,6 +114,7 @@ public class AdminAiServiceImpl implements AdminAiService {
 
     @Override
     @Transactional
+    @AuditLog(module = "ADMIN_AI", action = "UPDATE_AI_KEY", logParams = false)
     public AiKeyResponse updateKey(UUID id, AiKeyUpdateRequest request) {
         AiApiKey key = aiApiKeyRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("AiApiKey", "id", id));

@@ -5,8 +5,10 @@ import com.quicktest.core.exception.AppException;
 import com.quicktest.core.exception.ResourceNotFoundException;
 import com.quicktest.core.logging.AuditLog;
 import com.quicktest.core.notify.QuickNotifyDispatcherService;
+import com.quicktest.core.notify.QuickNotifyTokenService;
 import com.quicktest.modules.assessment.entity.Exam;
 import com.quicktest.modules.assessment.repository.ExamRepository;
+import com.quicktest.modules.iam.entity.Role;
 import com.quicktest.modules.iam.entity.User;
 import com.quicktest.modules.proctoring.dto.*;
 import com.quicktest.modules.proctoring.entity.ViolationLog;
@@ -17,6 +19,7 @@ import com.quicktest.modules.session.dto.SubmissionMessage;
 import com.quicktest.modules.session.entity.AttemptStatus;
 import com.quicktest.modules.session.entity.ExamAttempt;
 import com.quicktest.modules.session.repository.ExamAttemptRepository;
+import com.quicktest.modules.session.service.CandidateAccessGuard;
 import com.quicktest.modules.session.service.ExamSubmissionProducer;
 import com.quicktest.modules.session.service.RedisExamSessionService;
 import lombok.RequiredArgsConstructor;
@@ -63,24 +66,49 @@ public class ProctoringServiceImpl implements ProctoringService {
     private final StringRedisTemplate stringRedisTemplate;
     private final SimpMessagingTemplate messagingTemplate;
     private final QuickNotifyDispatcherService quickNotifyDispatcher;
+    private final QuickNotifyTokenService quickNotifyTokenService;
     private final RedisExamSessionService redisExamSessionService;
     private final ExamSubmissionProducer examSubmissionProducer;
     private final ProctoringQueryService proctoringQueryService;
+    private final CandidateAccessGuard candidateAccessGuard;
 
     @Override
     @Transactional
     public ViolationAlertMessage recordViolation(UUID attemptId, ViolationReportMessage report, UUID authenticatedUserId) {
+        return recordViolation(attemptId, report, authenticatedUserId, null);
+    }
+
+    @Override
+    @Transactional
+    public ViolationAlertMessage recordViolation(
+            UUID attemptId,
+            ViolationReportMessage report,
+            UUID authenticatedUserId,
+            String guestIdentifier) {
         log.info("Recording proctoring violation for attemptId: {}, type: {}, userId: {}",
                 attemptId, report.getViolationType(), authenticatedUserId);
 
         ExamAttempt attempt = examAttemptRepository.findByIdWithExamAndUser(attemptId)
                 .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
 
-        // If user is authenticated, ensure candidate owns this attempt
-        if (authenticatedUserId != null && attempt.getUser() != null
-                && !attempt.getUser().getId().equals(authenticatedUserId)) {
-            throw new AccessDeniedException("You are not authorized to submit telemetry for this attempt");
+        // Strictly verify attempt ownership (rejects anonymous callers on user attempts and missing/mismatched guestId on guest attempts)
+        if (candidateAccessGuard != null) {
+            candidateAccessGuard.verifyAttemptOwnership(attempt, authenticatedUserId, guestIdentifier);
+        } else {
+            if (attempt.getUser() != null) {
+                if (authenticatedUserId == null || !attempt.getUser().getId().equals(authenticatedUserId)) {
+                    throw new AccessDeniedException("You are not authorized to submit telemetry for this attempt");
+                }
+            } else if (guestIdentifier == null || guestIdentifier.isBlank()
+                    || attempt.getGuestIdentifier() == null
+                    || !guestIdentifier.trim().equalsIgnoreCase(attempt.getGuestIdentifier().trim())) {
+                throw new AccessDeniedException("Guest identifier does not match this attempt");
+            }
         }
+
+        String safeEvidenceUrl = candidateAccessGuard != null
+                ? candidateAccessGuard.validateEvidenceUrl(attemptId, report.getEvidenceUrl())
+                : report.getEvidenceUrl();
 
         // Only record violations if attempt is actively in progress
         if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
@@ -129,6 +157,7 @@ public class ProctoringServiceImpl implements ProctoringService {
                 .description(report.getDescription() != null && !report.getDescription().isBlank()
                         ? report.getDescription().trim()
                         : "Detected rule violation: " + report.getViolationType().name())
+                .evidenceUrl(safeEvidenceUrl)
                 .build();
         violationLogRepository.save(logEntry);
 
@@ -562,9 +591,34 @@ public class ProctoringServiceImpl implements ProctoringService {
         }
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, String> generateExamRealtimeToken(UUID examId, User currentTeacher) {
+        Exam exam = examRepository.findById(examId)
+                .orElseThrow(() -> new ResourceNotFoundException("Exam", "id", examId));
+
+        verifyExamOwnership(exam, currentTeacher);
+
+        String token = quickNotifyTokenService.generateTeacherToken(currentTeacher.getId(), examId);
+        String wsUrl = quickNotifyTokenService.getQuickNotifyWsUrl();
+
+        return Map.of(
+                "realtimeToken", token,
+                "realtimeWsUrl", wsUrl,
+                "token", token,
+                "wsUrl", wsUrl,
+                "topic", "exam_monitor_" + examId
+        );
+    }
+
     private void verifyExamOwnership(Exam exam, User currentTeacher) {
-        if (exam.getCreatedBy() == null || currentTeacher == null
-                || !exam.getCreatedBy().getId().equals(currentTeacher.getId())) {
+        if (currentTeacher == null) {
+            throw new AccessDeniedException("You are not authorized to access proctoring information for this exam");
+        }
+        if (currentTeacher.getRole() == Role.ADMIN) {
+            return;
+        }
+        if (exam.getCreatedBy() == null || !exam.getCreatedBy().getId().equals(currentTeacher.getId())) {
             throw new AccessDeniedException("You are not authorized to access proctoring information for this exam");
         }
     }

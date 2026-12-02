@@ -271,9 +271,12 @@ public class AdminProctoringMediaServiceImpl implements AdminProctoringMediaServ
                 int batchDeletedCount = clearedUrls.size();
                 totalDeleted += batchDeletedCount;
 
-                // Delete removed files from Cloudinary storage in batch
+                // Delete removed files from Cloudinary storage in batch (restricted to proctoring folder)
                 try {
-                    cloudinaryStorageService.deleteMediaBatch(clearedUrls);
+                    List<String> safeProctoringUrls = filterSafeProctoringUrls(clearedUrls);
+                    if (!safeProctoringUrls.isEmpty()) {
+                        cloudinaryStorageService.deleteMediaBatch(safeProctoringUrls);
+                    }
                 } catch (Exception ce) {
                     log.warn("[ProctoringMedia] Error batch deleting media files from Cloudinary: {}", ce.getMessage());
                 }
@@ -385,13 +388,36 @@ public class AdminProctoringMediaServiceImpl implements AdminProctoringMediaServ
 
         if (clearedUrls != null && !clearedUrls.isEmpty()) {
             try {
-                cloudinaryStorageService.deleteMediaBatch(clearedUrls);
+                List<String> safeProctoringUrls = filterSafeProctoringUrls(clearedUrls);
+                if (!safeProctoringUrls.isEmpty()) {
+                    cloudinaryStorageService.deleteMediaBatch(safeProctoringUrls);
+                }
             } catch (Exception e) {
                 log.warn("[ProctoringMedia] Error batch deleting selected media from Cloudinary: {}", e.getMessage());
             }
             return clearedUrls.size();
         }
         return 0;
+    }
+
+    /**
+     * Ensures admin proctoring cleanup only deletes resources under quick-test/proctoring/
+     * to prevent accidental or malicious deletion of exam question/option images.
+     */
+    private List<String> filterSafeProctoringUrls(List<String> urls) {
+        if (urls == null || urls.isEmpty()) {
+            return List.of();
+        }
+        return urls.stream()
+                .filter(url -> url != null && !url.isBlank())
+                .filter(url -> {
+                    boolean allowed = url.contains("/quick-test/proctoring/") || url.startsWith("quick-test/proctoring/");
+                    if (!allowed) {
+                        log.warn("[ProctoringMedia] Blocked deletion of non-proctoring media path: {}", url);
+                    }
+                    return allowed;
+                })
+                .toList();
     }
 }
 

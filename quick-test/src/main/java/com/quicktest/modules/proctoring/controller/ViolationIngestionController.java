@@ -14,6 +14,7 @@ import com.quicktest.modules.session.dto.SubmissionMessage;
 import com.quicktest.modules.session.entity.AttemptStatus;
 import com.quicktest.modules.session.entity.ExamAttempt;
 import com.quicktest.modules.session.repository.ExamAttemptRepository;
+import com.quicktest.modules.session.service.CandidateAccessGuard;
 import com.quicktest.modules.session.service.ExamSubmissionProducer;
 import com.quicktest.modules.session.service.RedisExamSessionService;
 import jakarta.validation.Valid;
@@ -45,6 +46,7 @@ public class ViolationIngestionController {
     private final ExamSubmissionProducer examSubmissionProducer;
     private final Cloudinary cloudinary;
     private final CloudinaryProperties cloudinaryProperties;
+    private final CandidateAccessGuard candidateAccessGuard;
 
     /**
      * Generates a signed upload signature for direct evidence upload from candidate client to Cloudinary.
@@ -53,15 +55,20 @@ public class ViolationIngestionController {
     @GetMapping("/{attemptId}/proctoring/upload-signature")
     public ResponseEntity<ApiResponse<Map<String, Object>>> getUploadSignature(
             @PathVariable("attemptId") UUID attemptId,
-            @AuthenticationPrincipal UserDetailsImpl currentUser) {
+            @AuthenticationPrincipal UserDetailsImpl currentUser,
+            @RequestParam(value = "guestIdentifier", required = false) String guestIdentifier,
+            @RequestHeader(value = "X-Guest-Identifier", required = false) String guestHeader,
+            @RequestHeader(value = "X-Exam-Session-Token", required = false) String sessionToken) {
+
+        if (!redisProctoringService.validateActiveSessionToken(attemptId, sessionToken)) {
+            return ResponseEntity.status(409)
+                    .body(ApiResponse.error(409, "SESSION_EVICTED: Phiên làm bài đã được chuyển sang thiết bị hoặc trình duyệt khác."));
+        }
 
         ExamAttempt attempt = examAttemptRepository.findByIdWithExamAndUser(attemptId)
                 .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
 
-        if (currentUser != null && attempt.getUser() != null
-                && !attempt.getUser().getId().equals(currentUser.getId())) {
-            throw new AccessDeniedException("You are not authorized to request upload signature for this attempt");
-        }
+        verifyCandidateOwnership(attempt, currentUser, resolveGuestIdentifier(guestIdentifier, guestHeader));
 
         if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
             return ResponseEntity.badRequest()
@@ -102,14 +109,14 @@ public class ViolationIngestionController {
             @PathVariable("attemptId") UUID attemptId,
             @Valid @RequestBody ViolationReportMessage report,
             @AuthenticationPrincipal UserDetailsImpl currentUser,
+            @RequestParam(value = "guestIdentifier", required = false) String guestIdentifier,
+            @RequestHeader(value = "X-Guest-Identifier", required = false) String guestHeader,
             @RequestHeader(value = "X-Exam-Session-Token", required = false) String sessionToken) {
 
         log.debug("Received HTTP violation telemetry for attemptId: {}, type: {}",
                 attemptId, report.getViolationType());
 
-        if (sessionToken != null
-                && !sessionToken.isBlank()
-                && !redisProctoringService.validateActiveSessionToken(attemptId, sessionToken)) {
+        if (!redisProctoringService.validateActiveSessionToken(attemptId, sessionToken)) {
             return ResponseEntity.status(409)
                     .body(ApiResponse.error(409, "SESSION_EVICTED: Phiên làm bài đã được chuyển sang thiết bị hoặc trình duyệt khác."));
         }
@@ -118,11 +125,8 @@ public class ViolationIngestionController {
         ExamAttempt attempt = examAttemptRepository.findByIdWithExamAndUser(attemptId)
                 .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
 
-        // Ensure authorized candidate owns this attempt
-        if (currentUser != null && attempt.getUser() != null
-                && !attempt.getUser().getId().equals(currentUser.getId())) {
-            throw new AccessDeniedException("You are not authorized to submit telemetry for this attempt");
-        }
+        // Ensure authorized candidate owns this attempt (rejects anonymous requests on user attempts and blank guestId on guest attempts)
+        verifyCandidateOwnership(attempt, currentUser, resolveGuestIdentifier(guestIdentifier, guestHeader));
 
         // If attempt is already DISQUALIFIED, return disqualified alert so client immediately locks screen
         if (attempt.getStatus() == AttemptStatus.DISQUALIFIED) {
@@ -177,6 +181,9 @@ public class ViolationIngestionController {
         }
 
         report.setAttemptId(attemptId);
+        if (candidateAccessGuard != null) {
+            report.setEvidenceUrl(candidateAccessGuard.validateEvidenceUrl(attemptId, report.getEvidenceUrl()));
+        }
         ViolationAlertMessage alert = redisProctoringService.recordViolationInMemory(
                 attemptId, exam.getId(), maxAllowedViolations, remainingDuration, report);
 
@@ -208,6 +215,33 @@ public class ViolationIngestionController {
         }
 
         return ResponseEntity.ok(ApiResponse.success(alert, alert.getMessage()));
+    }
+
+    private void verifyCandidateOwnership(ExamAttempt attempt, UserDetailsImpl currentUser, String guestIdentifier) {
+        UUID currentUserId = currentUser != null ? currentUser.getId() : null;
+        if (candidateAccessGuard != null) {
+            candidateAccessGuard.verifyAttemptOwnership(attempt, currentUserId, guestIdentifier);
+            return;
+        }
+        if (attempt.getUser() != null) {
+            if (currentUserId == null || !attempt.getUser().getId().equals(currentUserId)) {
+                throw new AccessDeniedException("You are not authorized to access this attempt");
+            }
+        } else if (guestIdentifier == null || guestIdentifier.isBlank()
+                || attempt.getGuestIdentifier() == null
+                || !guestIdentifier.trim().equalsIgnoreCase(attempt.getGuestIdentifier().trim())) {
+            throw new AccessDeniedException("Guest identifier does not match this attempt");
+        }
+    }
+
+    private String resolveGuestIdentifier(String guestIdentifier, String guestHeader) {
+        if (guestIdentifier != null && !guestIdentifier.isBlank()) {
+            return guestIdentifier.trim();
+        }
+        if (guestHeader != null && !guestHeader.isBlank()) {
+            return guestHeader.trim();
+        }
+        return null;
     }
 }
 
