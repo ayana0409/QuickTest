@@ -95,12 +95,13 @@ public class ExamSessionController {
             @RequestBody(required = false) SubmitExamRequest request,
             @AuthenticationPrincipal UserDetailsImpl currentUser,
             @RequestParam(value = "guestIdentifier", required = false) String guestIdentifier,
-            @RequestHeader(value = "X-Guest-Identifier", required = false) String guestHeader) {
+            @RequestHeader(value = "X-Guest-Identifier", required = false) String guestHeader,
+            @RequestHeader(value = "X-Exam-Session-Token", required = false) String sessionToken) {
 
         User userEntity = resolveUser(currentUser);
         String resolvedGuestId = resolveGuestIdentifier(guestIdentifier, guestHeader);
 
-        SubmitAcceptedResponse response = examSessionService.submitExam(attemptId, request, userEntity, resolvedGuestId);
+        SubmitAcceptedResponse response = examSessionService.submitExam(attemptId, request, userEntity, resolvedGuestId, sessionToken);
 
         return ResponseEntity
                 .status(org.springframework.http.HttpStatus.ACCEPTED)
