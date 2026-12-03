@@ -180,7 +180,9 @@ public class SecurityConfig {
                         // Public error dispatcher and endpoints
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/", "/ping", "/api/ping").permitAll()
-                        .requestMatchers("/api/auth/**").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/**").hasRole("ADMIN")
+                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/sso/**").permitAll()
                         .requestMatchers("/api/session/**").permitAll()
                         .requestMatchers("/api/public/**").permitAll()
                         .requestMatchers("/ws-exam", "/ws-exam/**").permitAll()
@@ -200,8 +202,8 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
                 .authenticationProvider(authenticationProvider())
-                .addFilterBefore(globalRateLimitFilter, org.springframework.security.web.authentication.logout.LogoutFilter.class)
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(globalRateLimitFilter, JwtAuthenticationFilter.class);
 
         return http.build();
     }

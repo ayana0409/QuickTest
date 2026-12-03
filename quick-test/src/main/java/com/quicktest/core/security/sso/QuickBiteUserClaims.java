@@ -20,6 +20,7 @@ public class QuickBiteUserClaims {
     private String sub;
     private String username;
     private String email;
+    private boolean emailVerified;
     private String fullName;
     private List<String> rawRoles;
     private Role mappedRole;

@@ -11,6 +11,7 @@
 server.port=${PORT:${SERVER_PORT:8080}}
 # server.servlet.context-path=/api
 server.max-http-request-header-size=64KB
+server.forward-headers-strategy=${SERVER_FORWARD_HEADERS_STRATEGY:framework}
 
 # Embedded Tomcat Minimal Resource Footprint (Optimized for 512MB RAM & 0.1 vCPU)
 server.tomcat.threads.max=25
@@ -96,6 +97,7 @@ app.sso.quickbite.userinfo-uri=${SSO_QUICKBITE_USERINFO_URI:}
 app.sso.quickbite.token-uri=${SSO_QUICKBITE_TOKEN_URI:}
 app.sso.quickbite.client-id=${SSO_QUICKBITE_CLIENT_ID:}
 app.sso.quickbite.scope=${SSO_QUICKBITE_SCOPE:}
+app.sso.quickbite.allowed-redirect-uris=${SSO_QUICKBITE_ALLOWED_REDIRECT_URIS:http://localhost:3000/signin-oidc,http://127.0.0.1:3000/signin-oidc}
 
 # -------------------------------------------------------------------
 # Logging Configuration

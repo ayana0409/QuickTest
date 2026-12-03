@@ -306,20 +306,7 @@ public class SystemLoggingAspect {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        String[] headers = {
-                "X-Forwarded-For",
-                "Proxy-Client-IP",
-                "WL-Proxy-Client-IP",
-                "HTTP_CLIENT_IP",
-                "HTTP_X_FORWARDED_FOR"
-        };
-        for (String header : headers) {
-            String ip = request.getHeader(header);
-            if (ip != null && !ip.isBlank() && !"unknown".equalsIgnoreCase(ip)) {
-                return ip.split(",")[0].trim();
-            }
-        }
-        return request.getRemoteAddr();
+        return com.quicktest.core.ratelimit.util.ClientIpResolver.getClientIp(request);
     }
 
     private record ActorInfo(UUID id, String username, String role) {}

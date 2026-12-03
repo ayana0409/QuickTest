@@ -81,7 +81,8 @@ class CloudinaryStorageServiceTest {
     @Test
     @DisplayName("Should upload single image successfully when valid")
     void testUploadSingle_Success() throws IOException {
-        MockMultipartFile validFile = new MockMultipartFile("file", "diagram.png", "image/png", new byte[]{10, 20, 30});
+        byte[] validPngHeader = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
+        MockMultipartFile validFile = new MockMultipartFile("file", "diagram.png", "image/png", validPngHeader);
 
         when(cloudinary.uploader()).thenReturn(uploader);
         when(uploader.upload(any(byte[].class), anyMap())).thenReturn(Map.of(
@@ -108,5 +109,27 @@ class CloudinaryStorageServiceTest {
 
         assertDoesNotThrow(() -> storageService.deleteMedia("test_public_id"));
         verify(uploader, times(1)).destroy(eq("test_public_id"), anyMap());
+    }
+
+    @Test
+    @DisplayName("Should reject spoofed file extension with invalid magic bytes")
+    void testUploadSingle_InvalidMagicBytes_ThrowsException() {
+        MockMultipartFile spoofed = new MockMultipartFile(
+                "file", "evil.png", "image/png", "<script>alert(1)</script>".getBytes());
+
+        AppException ex = assertThrows(AppException.class, () ->
+                storageService.uploadSingle(spoofed, "questions"));
+        assertTrue(ex.getMessage().contains("image signature"));
+    }
+
+    @Test
+    @DisplayName("Should reject duplicateImage from unauthorized domain or local path")
+    void testDuplicateImage_RejectsUnauthorizedSource() {
+        properties.setCloudName("mycloud");
+
+        assertThrows(AppException.class, () ->
+                storageService.duplicateImage("https://evil.example.com/ssrf.png", "questions"));
+        assertThrows(AppException.class, () ->
+                storageService.duplicateImage("/etc/passwd", "questions"));
     }
 }

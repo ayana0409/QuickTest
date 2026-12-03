@@ -186,10 +186,6 @@ public class GlobalRateLimitFilter extends OncePerRequestFilter {
                 }
                 return auth.getName();
             }
-            String guestId = request.getHeader("X-Guest-Identifier");
-            if (guestId != null && !guestId.isBlank()) {
-                return "guest:" + guestId.trim();
-            }
         }
         return fallbackIp;
     }

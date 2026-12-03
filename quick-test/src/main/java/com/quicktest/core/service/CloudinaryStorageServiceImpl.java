@@ -53,6 +53,7 @@ public class CloudinaryStorageServiceImpl implements CloudinaryStorageService {
         }
 
         validateFile(filename, data.length);
+        validateImageMagicBytes(data);
         String targetFolder = (folder != null && !folder.isBlank()) ? folder : resolveFolder(null);
 
         try {
@@ -162,6 +163,15 @@ public class CloudinaryStorageServiceImpl implements CloudinaryStorageService {
             throw new AppException("Source image URL must not be empty", HttpStatus.BAD_REQUEST);
         }
 
+        String trimmedUrl = sourceUrl.trim();
+        String cloudName = cloudinaryProperties.getCloudName();
+        String expectedPrefix = "https://res.cloudinary.com/" + (cloudName != null ? cloudName.trim() : "") + "/image/upload/";
+        if (cloudName == null || cloudName.isBlank()
+                || trimmedUrl.contains("..")
+                || !trimmedUrl.startsWith(expectedPrefix)) {
+            throw new AppException("Source image URL must originate from the authorized Cloudinary cloud", HttpStatus.BAD_REQUEST);
+        }
+
         String targetFolder = resolveFolder(folderType);
 
         try {
@@ -172,9 +182,9 @@ public class CloudinaryStorageServiceImpl implements CloudinaryStorageService {
                     "fetch_format", "auto"
             );
 
-            log.info("Duplicating image on Cloudinary from source: {}, targetFolder: {}", sourceUrl, targetFolder);
+            log.info("Duplicating image on Cloudinary from source: {}, targetFolder: {}", trimmedUrl, targetFolder);
 
-            Map<String, Object> uploadResult = cloudinary.uploader().upload(sourceUrl, params);
+            Map<String, Object> uploadResult = cloudinary.uploader().upload(trimmedUrl, params);
 
             String secureUrl = (String) uploadResult.get("secure_url");
             String publicId = (String) uploadResult.get("public_id");
@@ -251,6 +261,28 @@ public class CloudinaryStorageServiceImpl implements CloudinaryStorageService {
 
         if (!allowedFormats.contains(extension)) {
             throw new AppException("Invalid file format. Allowed: jpg, png, webp, gif", HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    /**
+     * Validates binary file signature (magic bytes) to ensure the uploaded payload
+     * is genuinely an allowed image format (JPEG, PNG, GIF, or WebP).
+     */
+    private void validateImageMagicBytes(byte[] data) {
+        if (data == null || data.length < 12) {
+            throw new AppException("Invalid or corrupted image file", HttpStatus.BAD_REQUEST);
+        }
+        boolean isJpeg = (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8 && (data[2] & 0xFF) == 0xFF;
+        boolean isPng = (data[0] & 0xFF) == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47
+                && data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A;
+        boolean isGif = data[0] == 'G' && data[1] == 'I' && data[2] == 'F' && data[3] == '8'
+                && (data[4] == '7' || data[4] == '9') && data[5] == 'a';
+        boolean isWebp = data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F'
+                && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P';
+
+        if (!isJpeg && !isPng && !isGif && !isWebp) {
+            throw new AppException("File content does not match an allowed image signature (JPEG, PNG, GIF, WebP)",
+                    HttpStatus.BAD_REQUEST);
         }
     }
 

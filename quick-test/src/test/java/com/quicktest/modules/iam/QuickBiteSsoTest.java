@@ -68,7 +68,8 @@ class QuickBiteSsoTest {
                                 authenticationManager,
                                 jwtTokenProvider,
                                 tokenRevocationService,
-                                quickBiteTokenValidator);
+                                quickBiteTokenValidator,
+                                new com.quicktest.modules.iam.service.SsoUserProvisioningService(userRepository));
 
                 AuthController authController = new AuthController(authService);
                 mockMvc = MockMvcBuilders.standaloneSetup(authController).build();
@@ -159,6 +160,7 @@ class QuickBiteSsoTest {
                                 .sub("3a2301f8-d287-b1c0-5279-44e8d32753dd")
                                 .username("john_doe")
                                 .email("john@quickbite.vn")
+                                .emailVerified(true)
                                 .fullName("John Doe")
                                 .rawRoles(List.of("teacher"))
                                 .mappedRole(Role.TEACHER)
@@ -192,7 +194,7 @@ class QuickBiteSsoTest {
                 assertThat(response.getAccessToken()).isEqualTo("quicktest-jwt");
                 assertThat(response.getUserInfo().getUsername()).isEqualTo("john_doe");
                 assertThat(response.getUserInfo().getAuthProvider()).isEqualTo(AuthProvider.QUICK_BITE_SSO);
-                verify(userRepository, times(1)).save(any(User.class));
+                verify(userRepository, atLeastOnce()).save(any(User.class));
         }
 
         @Test
