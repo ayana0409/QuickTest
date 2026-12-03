@@ -2,8 +2,10 @@ package com.quicktest.core.service;
 
 import com.quicktest.config.GeminiPoolProperties;
 import com.quicktest.config.GeminiProperties;
+import com.quicktest.core.config.service.SystemConfigService;
 import com.quicktest.core.exception.AppException;
 import com.quicktest.core.exception.GeminiAllSlotsExhaustedException;
+import com.quicktest.core.util.GeminiTokenEstimator;
 import com.quicktest.modules.admin.dto.AiSlotMetricDto;
 import com.quicktest.modules.admin.entity.AiApiKey;
 import com.quicktest.modules.admin.entity.AiModelConfigEntity;
@@ -11,6 +13,8 @@ import com.quicktest.modules.admin.repository.AiApiKeyRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -26,8 +30,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Production implementation of {@link GeminiRotationService}.
  * Manages a pool of (apiKey, model) slots loaded dynamically from Database,
- * falling back to a single environment key (GEMINI_API_KEY) if DB is unconfigured.
- * Tracks live metrics in Redis and automatically rotates upon HTTP 429 rate limits.
+ * falling back to a single environment key (GEMINI_API_KEY) if DB is
+ * unconfigured.
+ * Tracks live metrics in Redis and automatically rotates upon HTTP 429 rate
+ * limits.
  */
 @Slf4j
 @Service
@@ -44,24 +50,45 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
     private final AtomicInteger currentSlotIndex = new AtomicInteger(0);
     private volatile String configSource = "DATABASE";
 
-    private RestClient restClient;
+    private volatile RestClient restClient;
+    private volatile int activeTimeoutSeconds = -1;
+
+    @Autowired(required = false)
+    private SystemConfigService systemConfigService;
 
     @PostConstruct
     public void init() {
-        int timeoutSec = poolProperties.getTimeoutSeconds() > 0 ? poolProperties.getTimeoutSeconds() : 60;
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofSeconds(timeoutSec));
-        requestFactory.setReadTimeout(Duration.ofSeconds(timeoutSec));
-
-        this.restClient = RestClient.builder()
-                .requestFactory(requestFactory)
-                .build();
-
+        getRestClient();
         initSlots();
     }
 
+    private RestClient getRestClient() {
+        int fallbackTimeout = poolProperties.getTimeoutSeconds() > 0 ? poolProperties.getTimeoutSeconds() : 60;
+        int desiredTimeout = systemConfigService != null
+                ? Math.max(5, systemConfigService.getInteger("gemini.timeout-seconds", fallbackTimeout))
+                : fallbackTimeout;
+
+        RestClient client = this.restClient;
+        if (client == null || this.activeTimeoutSeconds != desiredTimeout) {
+            synchronized (this) {
+                if (this.restClient == null || this.activeTimeoutSeconds != desiredTimeout) {
+                    SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+                    requestFactory.setConnectTimeout(Duration.ofSeconds(desiredTimeout));
+                    requestFactory.setReadTimeout(Duration.ofSeconds(desiredTimeout));
+                    this.restClient = RestClient.builder()
+                            .requestFactory(requestFactory)
+                            .build();
+                    this.activeTimeoutSeconds = desiredTimeout;
+                }
+                client = this.restClient;
+            }
+        }
+        return client;
+    }
+
     /**
-     * Initializes slots from Database (priority 1) or falls back to single-key environment variable (priority 2).
+     * Initializes slots from Database (priority 1) or falls back to single-key
+     * environment variable (priority 2).
      */
     public synchronized void initSlots() {
         slots.clear();
@@ -85,7 +112,8 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
                             if (Boolean.FALSE.equals(modelConfig.getIsActive())) {
                                 continue;
                             }
-                            String modelName = modelConfig.getModelName() != null ? modelConfig.getModelName().trim() : "";
+                            String modelName = modelConfig.getModelName() != null ? modelConfig.getModelName().trim()
+                                    : "";
                             if (!modelName.isEmpty()) {
                                 slots.add(new GeminiModelSlot(
                                         slotIndex++,
@@ -94,8 +122,7 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
                                         key,
                                         modelName,
                                         modelConfig.getRpm() != null ? modelConfig.getRpm() : 15,
-                                        modelConfig.getTpm() != null ? modelConfig.getTpm() : 1000000
-                                ));
+                                        modelConfig.getTpm() != null ? modelConfig.getTpm() : 1000000));
                             }
                         }
                     }
@@ -109,7 +136,8 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
                 log.info("[GeminiRotation] Database has no active AI keys or models. Checking ENV fallback.");
             }
         } catch (Exception e) {
-            log.error("[GeminiRotation] Failed to query AI keys from database: {}. Falling back to ENV.", e.getMessage());
+            log.error("[GeminiRotation] Failed to query AI keys from database: {}. Falling back to ENV.",
+                    e.getMessage());
         }
 
         // Priority 2: Fallback to single environment key if database returned no slots
@@ -117,7 +145,8 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
             this.configSource = "ENV_FALLBACK";
             String legacyKey = legacyProperties.getApiKey() != null ? legacyProperties.getApiKey().trim() : "";
             if (isValidKey(legacyKey)) {
-                String legacyModel = legacyProperties.getModel() != null ? legacyProperties.getModel().trim() : "gemini-2.0-flash-lite";
+                String legacyModel = legacyProperties.getModel() != null ? legacyProperties.getModel().trim()
+                        : "gemini-2.0-flash-lite";
                 log.warn("[GeminiRotation] Initialized single-key ENV fallback slot: model={}", legacyModel);
                 slots.add(new GeminiModelSlot(
                         0,
@@ -126,10 +155,10 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
                         legacyKey,
                         legacyModel,
                         15,
-                        1000000
-                ));
+                        1000000));
             } else {
-                log.warn("[GeminiRotation] No valid Gemini API keys found in Database or Environment (GEMINI_API_KEY).");
+                log.warn(
+                        "[GeminiRotation] No valid Gemini API keys found in Database or Environment (GEMINI_API_KEY).");
             }
         }
 
@@ -224,25 +253,26 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
     }
 
     @Override
-    public String executeWithRotation(String systemInstruction, String userPrompt, double temperature, int maxOutputTokens) {
+    public String executeWithRotation(String systemInstruction, String userPrompt, double temperature,
+            int maxOutputTokens) {
         if (slots.isEmpty()) {
             initSlots();
         }
         if (slots.isEmpty()) {
             throw new AppException(
                     "Google Gemini API key is not configured. Cannot perform AI operation. " +
-                    "Please configure AI keys in Admin Dashboard or set 'GEMINI_API_KEY' in environment.",
+                            "Please configure AI keys in Admin Dashboard or set 'GEMINI_API_KEY' in environment.",
                     HttpStatus.BAD_REQUEST);
         }
 
         int total = slots.size();
         int startIndex = currentSlotIndex.get();
-        int sysLen = systemInstruction != null ? systemInstruction.length() : 0;
-        int promptLen = userPrompt != null ? userPrompt.length() : 0;
-        int estimatedTokens = ((sysLen + promptLen) / 4) + maxOutputTokens;
+        int estimatedTokens = GeminiTokenEstimator.estimateTextTokens(systemInstruction)
+                + GeminiTokenEstimator.estimateTextTokens(userPrompt)
+                + maxOutputTokens;
 
         for (int i = 0; i < total; i++) {
-            int idx = (startIndex + i) % total;
+            int idx = Math.floorMod(startIndex + i, total);
             GeminiModelSlot slot = slots.get(idx);
 
             // Attempt to acquire quota on this slot (proactive sliding window check)
@@ -276,22 +306,26 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
                     slot.markExhausted();
                     log.warn("[GeminiRotation] Slot {} [{}:{}] hit HTTP 429 Rate Limit. Rotating to next slot.",
                             idx, slot.getMaskedKey(), slot.getModelName());
-                    aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(), "HTTP 429 Rate Limit Exceeded", slot.getRemainingCooldownSeconds());
+                    aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(), "HTTP 429 Rate Limit Exceeded",
+                            slot.getRemainingCooldownSeconds());
                 } else if (status == 403) {
                     slot.markExhausted(3600_000); // 1 hour cooldown
                     log.warn("[GeminiRotation] Slot {} [{}:{}] returned 403 Forbidden. Disabling slot for 1h.",
                             idx, slot.getMaskedKey(), slot.getModelName());
-                    aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(), "HTTP 403 Forbidden: Key Invalid/Expired", 3600);
+                    aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(),
+                            "HTTP 403 Forbidden: Key Invalid/Expired", 3600);
                 } else if (status == 404) {
                     slot.markExhausted(86400_000); // 24 hours cooldown
                     log.warn("[GeminiRotation] Slot {} [{}:{}] returned 404 Not Found (invalid/deprecated model).",
                             idx, slot.getMaskedKey(), slot.getModelName());
-                    aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(), "HTTP 404 Not Found: Model Deprecated", 86400);
+                    aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(), "HTTP 404 Not Found: Model Deprecated",
+                            86400);
                 } else if (status >= 500) {
                     slot.markExhausted(30_000); // 30s cooldown
                     log.warn("[GeminiRotation] Slot {} [{}:{}] returned HTTP {} (Google server overloaded).",
                             idx, slot.getMaskedKey(), slot.getModelName(), status);
-                    aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(), "Google Server Overloaded (" + status + ")", 30);
+                    aiMetricsRedisService.recordSlotFailure(slot.getSlotIndex(),
+                            "Google Server Overloaded (" + status + ")", 30);
                 } else {
                     slot.markExhausted(3600_000);
                     log.warn("[GeminiRotation] Slot {} [{}:{}] returned HTTP {}: {}.",
@@ -308,9 +342,12 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
             }
         }
 
-        log.error("[GeminiRotation] All {} Gemini slot(s) in the rotation pool are currently exhausted or rate-limited.", total);
+        log.error(
+                "[GeminiRotation] All {} Gemini slot(s) in the rotation pool are currently exhausted or rate-limited.",
+                total);
         throw new GeminiAllSlotsExhaustedException(
-                "All " + total + " Gemini slots are currently rate-limited (HTTP 429) or exhausted. Please wait for cooldown.");
+                "All " + total
+                        + " Gemini slots are currently rate-limited (HTTP 429) or exhausted. Please wait for cooldown.");
     }
 
     private void updateSlotUsageInRedis(GeminiModelSlot slot) {
@@ -324,12 +361,14 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
                 aiMetricsRedisService.saveSlotMetric(metric);
             }
         } catch (Exception e) {
-            log.debug("[GeminiRotation] Failed to sync usage to Redis for slot {}: {}", slot.getSlotIndex(), e.getMessage());
+            log.debug("[GeminiRotation] Failed to sync usage to Redis for slot {}: {}", slot.getSlotIndex(),
+                    e.getMessage());
         }
     }
 
     /**
-     * Executes the HTTP POST request to Google Gemini generateContent API for a given slot.
+     * Executes the HTTP POST request to Google Gemini generateContent API for a
+     * given slot.
      */
     private String callGeminiApi(
             GeminiModelSlot slot,
@@ -344,19 +383,16 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
         Map<String, Object> requestPayload = new LinkedHashMap<>();
         if (systemInstruction != null && !systemInstruction.isBlank()) {
             requestPayload.put("systemInstruction", Map.of(
-                    "parts", List.of(Map.of("text", systemInstruction))
-            ));
+                    "parts", List.of(Map.of("text", systemInstruction))));
         }
         requestPayload.put("contents", List.of(
-                Map.of("parts", List.of(Map.of("text", prompt != null ? prompt : "")))
-        ));
+                Map.of("parts", List.of(Map.of("text", prompt != null ? prompt : "")))));
         requestPayload.put("generationConfig", Map.of(
                 "responseMimeType", "application/json",
                 "temperature", temperature,
-                "maxOutputTokens", maxOutputTokens
-        ));
+                "maxOutputTokens", maxOutputTokens));
 
-        return restClient.post()
+        return getRestClient().post()
                 .uri(url)
                 .header("x-goog-api-key", slot.getApiKey())
                 .contentType(MediaType.APPLICATION_JSON)
@@ -410,14 +446,16 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
 
     @Override
     public int getMaxBatchCandidateCount() {
-        // Capped at 25 submissions per batch to guarantee JSON feedback never exceeds Gemini's max output tokens (8192)
+        // Capped at 25 submissions per batch to guarantee JSON feedback never exceeds
+        // Gemini's max output tokens (8192)
         return 25;
     }
 
     @Override
     public void advanceToNextSlot() {
-        if (!slots.isEmpty()) {
-            int next = (currentSlotIndex.incrementAndGet()) % slots.size();
+        int total = slots.size();
+        if (total > 0) {
+            int next = currentSlotIndex.updateAndGet(idx -> Math.floorMod(idx + 1, total));
             log.info("[GeminiRotation] Manually advanced sticky slot index to {}", next);
         }
     }

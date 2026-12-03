@@ -48,6 +48,11 @@ public interface TeacherAiTaskService {
     TeacherAiTaskDto getTaskDetail(String taskId, UUID teacherId);
 
     /**
+     * Checks whether a task has been cancelled by the teacher.
+     */
+    boolean isTaskCancelled(String taskId);
+
+    /**
      * Cancels an active or queued task and releases associated locks.
      */
     void cancelTask(String taskId, UUID teacherId);
