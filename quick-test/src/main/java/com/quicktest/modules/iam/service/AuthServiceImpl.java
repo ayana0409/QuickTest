@@ -48,6 +48,7 @@ public class AuthServiceImpl implements AuthService {
     private final JwtTokenProvider jwtTokenProvider;
     private final TokenRevocationService tokenRevocationService;
     private final QuickBiteTokenValidator quickBiteTokenValidator;
+    private final SsoUserProvisioningService ssoUserProvisioningService;
 
     @Override
     @Transactional
@@ -97,9 +98,13 @@ public class AuthServiceImpl implements AuthService {
 
         UserDetailsImpl userPrincipal = (UserDetailsImpl) authentication.getPrincipal();
 
-        // 2. Fetch aggregate root and invoke domain behavior to record login
+        // 2. Fetch aggregate root and enforce LOCAL provider policy
         User user = userRepository.findById(userPrincipal.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userPrincipal.getId()));
+
+        if (user.getAuthProvider() != AuthProvider.LOCAL) {
+            throw new AppException("Please sign in using QuickBite SSO for this account", HttpStatus.FORBIDDEN);
+        }
 
         user.recordLogin();
         userRepository.save(user);
@@ -271,62 +276,7 @@ public class AuthServiceImpl implements AuthService {
     public AuthResponse authenticateWithQuickBiteToken(String accessToken) {
         QuickBiteUserClaims claims = quickBiteTokenValidator.validateAndExtractClaims(accessToken);
 
-        // 1. Look up user by ssoSubjectId (OpenIddict sub claim)
-        Optional<User> userOpt = userRepository.findBySsoSubjectId(claims.getSub());
-        User user;
-
-        if (userOpt.isPresent()) {
-            user = userOpt.get();
-            // Sync user profile updates from QuickBite
-            if (claims.getFullName() != null && !claims.getFullName().isBlank()) {
-                user.setFullName(claims.getFullName());
-            }
-            if (claims.getEmail() != null && !claims.getEmail().isBlank() && !claims.getEmail().equals(user.getEmail())) {
-                if (!userRepository.existsByEmailAndIdNot(claims.getEmail(), user.getId())) {
-                    user.setEmail(claims.getEmail());
-                }
-            }
-            // Update role if changed on QuickBite
-            if (claims.getMappedRole() != null) {
-                user.setRole(claims.getMappedRole());
-            }
-        } else {
-            // 2. Check if a local user exists with the same email to link accounts
-            Optional<User> localUserOpt = userRepository.findByEmail(claims.getEmail());
-            if (localUserOpt.isPresent()) {
-                user = localUserOpt.get();
-                user.linkSso(claims.getSub());
-                if (claims.getFullName() != null && !claims.getFullName().isBlank()) {
-                    user.setFullName(claims.getFullName());
-                }
-                if (claims.getMappedRole() != null) {
-                    user.setRole(claims.getMappedRole());
-                }
-                log.info("Linked existing local user {} (email: {}) with QuickBite SSO subjectId: {}",
-                        user.getUsername(), user.getEmail(), claims.getSub());
-            } else {
-                // 3. Auto-provision a new user account for QuickBite user
-                String baseUsername = claims.getUsername();
-                if (baseUsername == null || baseUsername.isBlank()) {
-                    baseUsername = "qb_" + (claims.getSub().length() > 8 ? claims.getSub().substring(0, 8) : claims.getSub());
-                }
-                String candidateUsername = baseUsername;
-                int suffix = 1;
-                while (userRepository.existsByUsername(candidateUsername)) {
-                    candidateUsername = baseUsername + "_" + suffix++;
-                }
-
-                user = User.createSsoUser(
-                        claims.getSub(),
-                        candidateUsername,
-                        claims.getEmail(),
-                        claims.getFullName(),
-                        claims.getMappedRole() != null ? claims.getMappedRole() : Role.STUDENT
-                );
-                log.info("Auto-provisioned new QuickTest user {} from QuickBite SSO (role: {})",
-                        user.getUsername(), user.getRole());
-            }
-        }
+        User user = ssoUserProvisioningService.resolveOrProvisionSsoUser(claims);
 
         if (Boolean.FALSE.equals(user.getIsActive())) {
             throw new AppException("Your account has been deactivated. Please contact an administrator.", HttpStatus.FORBIDDEN);
@@ -392,7 +342,15 @@ public class AuthServiceImpl implements AuthService {
     @Transactional
     @AuditLog(module = "AUTH", action = "SSO_CODE_LOGIN", logParams = false)
     public AuthResponse authenticateWithQuickBiteCode(String code, String redirectUri) {
-        Map<String, Object> tokenResponse = quickBiteTokenValidator.requestTokenByAuthorizationCode(code, redirectUri);
+        return authenticateWithQuickBiteCode(code, redirectUri, null);
+    }
+
+    @Override
+    @Transactional
+    @AuditLog(module = "AUTH", action = "SSO_CODE_LOGIN", logParams = false)
+    public AuthResponse authenticateWithQuickBiteCode(String code, String redirectUri, String codeVerifier) {
+        Map<String, Object> tokenResponse = quickBiteTokenValidator.requestTokenByAuthorizationCode(
+                code, redirectUri, codeVerifier);
         String accessToken = (String) tokenResponse.get("access_token");
 
         if (accessToken == null || accessToken.isBlank()) {

@@ -18,4 +18,6 @@ public class QuickBiteSsoCodeRequest {
 
     @NotBlank(message = "Redirect URI is required")
     private String redirectUri;
+
+    private String codeVerifier;
 }

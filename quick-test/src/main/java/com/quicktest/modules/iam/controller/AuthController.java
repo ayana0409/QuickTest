@@ -76,7 +76,8 @@ public class AuthController {
     @PostMapping("/sso/quickbite/code")
     public ResponseEntity<ApiResponse<AuthResponse>> authenticateWithQuickBiteCode(
             @Valid @RequestBody com.quicktest.modules.iam.dto.QuickBiteSsoCodeRequest request) {
-        AuthResponse response = authService.authenticateWithQuickBiteCode(request.getCode(), request.getRedirectUri());
+        AuthResponse response = authService.authenticateWithQuickBiteCode(
+                request.getCode(), request.getRedirectUri(), request.getCodeVerifier());
         return ResponseEntity.ok(ApiResponse.success(response, "QuickBite SSO code exchange successful"));
     }
 

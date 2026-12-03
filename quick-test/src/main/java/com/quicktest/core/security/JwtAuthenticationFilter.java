@@ -30,7 +30,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final UserDetailsServiceImpl userDetailsService;
     private final TokenRevocationService tokenRevocationService;
     private final com.quicktest.core.security.sso.QuickBiteTokenValidator quickBiteTokenValidator;
-    private final com.quicktest.modules.iam.repository.UserRepository userRepository;
+    private final com.quicktest.modules.iam.service.SsoUserProvisioningService ssoUserProvisioningService;
 
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request,
@@ -66,28 +66,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         log.debug("Rejected blacklisted access token jti={}", jti);
                     }
                 }
-                // 2. Fallback to QuickBite Identity OpenIddict JWT validation (Resource Server mode)
+                // 2. Fallback to QuickBite Identity OpenIddict JWT validation (JWKS only, no UserInfo outbound call)
                 else if (quickBiteTokenValidator.isSsoEnabled() && quickBiteTokenValidator.isQuickBiteToken(jwt)) {
                     com.quicktest.core.security.sso.QuickBiteUserClaims claims =
-                            quickBiteTokenValidator.validateAndExtractClaims(jwt);
+                            quickBiteTokenValidator.validateJwtOnly(jwt);
 
-                    com.quicktest.modules.iam.entity.User user = userRepository.findBySsoSubjectId(claims.getSub())
-                            .or(() -> userRepository.findByEmail(claims.getEmail()))
-                            .orElseGet(() -> {
-                                String candidateUsername = claims.getUsername();
-                                int suffix = 1;
-                                while (userRepository.existsByUsername(candidateUsername)) {
-                                    candidateUsername = claims.getUsername() + "_" + suffix++;
-                                }
-                                com.quicktest.modules.iam.entity.User newUser = com.quicktest.modules.iam.entity.User.createSsoUser(
-                                        claims.getSub(),
-                                        candidateUsername,
-                                        claims.getEmail(),
-                                        claims.getFullName(),
-                                        claims.getMappedRole() != null ? claims.getMappedRole() : com.quicktest.modules.iam.entity.Role.STUDENT
-                                );
-                                return userRepository.save(newUser);
-                            });
+                    com.quicktest.modules.iam.entity.User user = ssoUserProvisioningService.resolveOrProvisionSsoUser(claims);
 
                     if (Boolean.TRUE.equals(user.getIsActive())) {
                         UserDetails userDetails = UserDetailsImpl.build(user);

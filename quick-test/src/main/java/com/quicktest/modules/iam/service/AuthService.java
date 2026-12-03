@@ -60,4 +60,11 @@ public interface AuthService {
      * Authenticate using QuickBite OAuth2 Authorization Code flow.
      */
     AuthResponse authenticateWithQuickBiteCode(String code, String redirectUri);
+
+    /**
+     * Authenticate using QuickBite OAuth2 Authorization Code flow with optional PKCE code_verifier.
+     */
+    default AuthResponse authenticateWithQuickBiteCode(String code, String redirectUri, String codeVerifier) {
+        return authenticateWithQuickBiteCode(code, redirectUri);
+    }
 }

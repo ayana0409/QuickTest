@@ -8,8 +8,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.http.*;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
@@ -33,12 +38,15 @@ public class QuickBiteTokenValidator {
     private final String tokenUri;
     private final String clientId;
     private final String scope;
+    private final List<String> allowedRedirectUris;
+    private final List<String> expectedAudiences;
     private final boolean ssoEnabled;
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
     private volatile JwtDecoder jwtDecoder;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public QuickBiteTokenValidator(
             @Value("${app.sso.quickbite.enabled:false}") boolean ssoEnabled,
             @Value("${app.sso.quickbite.issuer-uri:}") String issuerUri,
@@ -47,6 +55,8 @@ public class QuickBiteTokenValidator {
             @Value("${app.sso.quickbite.token-uri:}") String tokenUri,
             @Value("${app.sso.quickbite.client-id:}") String clientId,
             @Value("${app.sso.quickbite.scope:}") String scope,
+            @Value("${app.sso.quickbite.allowed-redirect-uris:http://localhost:3000/signin-oidc,http://127.0.0.1:3000/signin-oidc}") List<String> allowedRedirectUris,
+            @Value("${app.sso.quickbite.expected-audiences:}") List<String> expectedAudiences,
             RestTemplateBuilder restTemplateBuilder,
             ObjectMapper objectMapper
     ) {
@@ -57,11 +67,32 @@ public class QuickBiteTokenValidator {
         this.tokenUri = tokenUri != null ? tokenUri.trim() : "";
         this.clientId = clientId != null ? clientId.trim() : "";
         this.scope = scope != null && !scope.isBlank() ? scope.trim() : "openid profile email roles offline_access Identity";
+        this.allowedRedirectUris = allowedRedirectUris != null
+                ? allowedRedirectUris.stream().filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).toList()
+                : List.of();
+        this.expectedAudiences = expectedAudiences != null
+                ? expectedAudiences.stream().filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).toList()
+                : List.of();
         this.restTemplate = restTemplateBuilder
                 .connectTimeout(Duration.ofSeconds(15))
                 .readTimeout(Duration.ofSeconds(20))
                 .build();
         this.objectMapper = objectMapper;
+    }
+
+    public QuickBiteTokenValidator(
+            boolean ssoEnabled,
+            String issuerUri,
+            String jwkSetUri,
+            String userInfoUri,
+            String tokenUri,
+            String clientId,
+            String scope,
+            RestTemplateBuilder restTemplateBuilder,
+            ObjectMapper objectMapper
+    ) {
+        this(ssoEnabled, issuerUri, jwkSetUri, userInfoUri, tokenUri, clientId, scope,
+                List.of("http://localhost:3000/signin-oidc"), List.of(), restTemplateBuilder, objectMapper);
     }
 
     public boolean isSsoEnabled() {
@@ -97,14 +128,37 @@ public class QuickBiteTokenValidator {
     }
 
     /**
-     * Lazily initialize NimbusJwtDecoder using QuickBite's JWKS endpoint.
+     * Lazily initialize NimbusJwtDecoder using QuickBite's JWKS endpoint with strict iss and aud/client_id validation.
      */
     private JwtDecoder getJwtDecoder() {
         if (jwtDecoder == null) {
             synchronized (this) {
                 if (jwtDecoder == null) {
                     try {
-                        jwtDecoder = NimbusJwtDecoder.withJwkSetUri(this.jwkSetUri).build();
+                        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(this.jwkSetUri).build();
+                        List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
+                        validators.add(JwtValidators.createDefault());
+                        if (this.issuerUri != null && !this.issuerUri.isBlank()) {
+                            validators.add(jwt -> {
+                                String tokenIss = jwt.getIssuer() != null ? jwt.getIssuer().toString() : jwt.getClaimAsString("iss");
+                                if (isIssuerMatch(tokenIss, this.issuerUri)) {
+                                    return OAuth2TokenValidatorResult.success();
+                                }
+                                return OAuth2TokenValidatorResult.failure(
+                                        new OAuth2Error("invalid_token", "The iss claim is not valid: " + tokenIss, null));
+                            });
+                        }
+                        if ((this.clientId != null && !this.clientId.isBlank()) || !this.expectedAudiences.isEmpty()) {
+                            validators.add(jwt -> {
+                                if (isAudienceOrClientValid(jwt)) {
+                                    return OAuth2TokenValidatorResult.success();
+                                }
+                                return OAuth2TokenValidatorResult.failure(
+                                        new OAuth2Error("invalid_token", "Token audience/client_id does not match QuickTest", null));
+                            });
+                        }
+                        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(validators));
+                        jwtDecoder = decoder;
                         log.info("Initialized QuickBite NimbusJwtDecoder with JWKS: {}", this.jwkSetUri);
                     } catch (Exception ex) {
                         log.error("Failed to initialize NimbusJwtDecoder with JWKS {}: {}", this.jwkSetUri, ex.getMessage());
@@ -116,33 +170,49 @@ public class QuickBiteTokenValidator {
     }
 
     /**
-     * Validate QuickBite token and extract normalized claims.
-     * Tries cryptographic JWKS signature verification first; falls back to /connect/userinfo.
+     * Strictly validate a QuickBite JWT via cryptographic JWKS verification only (no UserInfo fallback).
+     * Used on per-request filter paths to prevent outbound DoS amplification on forged JWTs.
+     */
+    public QuickBiteUserClaims validateJwtOnly(String token) {
+        ensureSsoEnabledAndConfigured();
+        String cleanToken = cleanBearer(token);
+        JwtDecoder decoder = getJwtDecoder();
+        if (decoder == null) {
+            throw new AppException("QuickBite JWKS decoder is unavailable", HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        try {
+            Jwt jwt = decoder.decode(cleanToken);
+            return extractClaimsFromJwt(jwt);
+        } catch (AppException ae) {
+            throw ae;
+        } catch (Exception ex) {
+            log.warn("QuickBite JWKS validation failed ({}): {}", ex.getClass().getSimpleName(), ex.getMessage());
+            throw new AppException("Invalid or expired QuickBite SSO token", HttpStatus.UNAUTHORIZED);
+        }
+    }
+
+    /**
+     * Validate QuickBite token and extract normalized claims for login endpoints.
+     * Prefers cryptographic JWKS verification; falls back to /connect/userinfo for opaque
+     * tokens or when JWKS verification fails (e.g. non-standard resource server aud/alg on IdP).
+     * Note: JwtAuthenticationFilter uses validateJwtOnly() and NEVER calls UserInfo.
      */
     public QuickBiteUserClaims validateAndExtractClaims(String token) {
         ensureSsoEnabledAndConfigured();
+        String cleanToken = cleanBearer(token);
 
-        if (token == null || token.trim().isEmpty()) {
-            throw new AppException("Missing QuickBite SSO token", HttpStatus.UNAUTHORIZED);
-        }
-
-        String cleanToken = token.trim();
-        if (cleanToken.startsWith("Bearer ")) {
-            cleanToken = cleanToken.substring(7).trim();
-        }
-
-        // 1. Attempt verification via Nimbus JWKS decoder
-        try {
-            JwtDecoder decoder = getJwtDecoder();
-            if (decoder != null) {
-                Jwt jwt = decoder.decode(cleanToken);
-                return extractClaimsFromJwt(jwt);
+        boolean looksLikeJwt = cleanToken.chars().filter(ch -> ch == '.').count() == 2;
+        if (looksLikeJwt) {
+            try {
+                return validateJwtOnly(cleanToken);
+            } catch (AppException ex) {
+                if (this.userInfoUri == null || this.userInfoUri.isBlank()) {
+                    throw ex;
+                }
+                log.warn("JWKS validation failed during SSO login ({}), falling back to UserInfo endpoint", ex.getMessage());
             }
-        } catch (Exception ex) {
-            log.warn("JWKS token decode failed ({}), falling back to UserInfo endpoint: {}", ex.getClass().getSimpleName(), ex.getMessage());
         }
 
-        // 2. Fallback verification via QuickBite UserInfo endpoint
         if (this.userInfoUri == null || this.userInfoUri.isBlank()) {
             throw new AppException("QuickBite SSO configuration error: 'app.sso.quickbite.userinfo-uri' is not configured in environment variables", HttpStatus.INTERNAL_SERVER_ERROR);
         }
@@ -155,6 +225,66 @@ public class QuickBiteTokenValidator {
             log.error("UserInfo verification failed: {}", ex.getMessage());
             throw new AppException("Invalid or expired QuickBite SSO token", HttpStatus.UNAUTHORIZED);
         }
+    }
+
+    private String cleanBearer(String token) {
+        if (token == null || token.trim().isEmpty()) {
+            throw new AppException("Missing QuickBite SSO token", HttpStatus.UNAUTHORIZED);
+        }
+        String cleanToken = token.trim();
+        if (cleanToken.startsWith("Bearer ")) {
+            cleanToken = cleanToken.substring(7).trim();
+        }
+        if (cleanToken.isEmpty()) {
+            throw new AppException("Missing QuickBite SSO token", HttpStatus.UNAUTHORIZED);
+        }
+        return cleanToken;
+    }
+
+    private boolean isIssuerMatch(String tokenIss, String configuredIss) {
+        if (tokenIss == null || tokenIss.isBlank() || configuredIss == null || configuredIss.isBlank()) {
+            return false;
+        }
+        String normToken = tokenIss.trim().replaceAll("/+$", "");
+        String normConfig = configuredIss.trim().replaceAll("/+$", "");
+        if (normToken.equalsIgnoreCase(normConfig)) {
+            return true;
+        }
+        // Allow http/https scheme difference only for local development (localhost / 127.0.0.1)
+        boolean isLocal = normConfig.matches("(?i)^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?(/.*)?$");
+        if (isLocal) {
+            return normToken.replaceFirst("(?i)^https?://", "")
+                    .equalsIgnoreCase(normConfig.replaceFirst("(?i)^https?://", ""));
+        }
+        return false;
+    }
+
+    private boolean isAudienceOrClientValid(Jwt jwt) {
+        List<String> audiences = jwt.getAudience();
+        String azp = jwt.getClaimAsString("azp");
+        String tokenClientId = jwt.getClaimAsString("client_id");
+
+        boolean hasClientClaim = (azp != null && !azp.isBlank()) || (tokenClientId != null && !tokenClientId.isBlank());
+        if (hasClientClaim && this.clientId != null && !this.clientId.isBlank()) {
+            boolean clientMatch = this.clientId.equalsIgnoreCase(azp) || this.clientId.equalsIgnoreCase(tokenClientId);
+            if (!clientMatch) {
+                return false;
+            }
+        }
+
+        if (!this.expectedAudiences.isEmpty()) {
+            if (audiences == null || audiences.isEmpty()) {
+                return false;
+            }
+            for (String expected : this.expectedAudiences) {
+                if (audiences.contains(expected)) {
+                    return true;
+                }
+            }
+            return this.clientId != null && !this.clientId.isBlank() && audiences.contains(this.clientId);
+        }
+
+        return true;
     }
 
     /**
@@ -235,7 +365,19 @@ public class QuickBiteTokenValidator {
      * Exchange an OAuth2 Authorization Code for tokens directly against QuickBite Identity Service.
      */
     public Map<String, Object> requestTokenByAuthorizationCode(String code, String redirectUri) {
+        return requestTokenByAuthorizationCode(code, redirectUri, null);
+    }
+
+    /**
+     * Exchange an OAuth2 Authorization Code (with optional PKCE code_verifier) for tokens.
+     */
+    public Map<String, Object> requestTokenByAuthorizationCode(String code, String redirectUri, String codeVerifier) {
         ensurePasswordGrantConfigured();
+
+        String normalizedRedirectUri = redirectUri != null ? redirectUri.trim() : "";
+        if (normalizedRedirectUri.isEmpty() || (!allowedRedirectUris.isEmpty() && !allowedRedirectUris.contains(normalizedRedirectUri))) {
+            throw new AppException("Redirect URI is not in the authorized allowlist", HttpStatus.BAD_REQUEST);
+        }
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
@@ -244,7 +386,10 @@ public class QuickBiteTokenValidator {
         body.add("grant_type", "authorization_code");
         body.add("client_id", this.clientId);
         body.add("code", code.trim());
-        body.add("redirect_uri", redirectUri.trim());
+        body.add("redirect_uri", normalizedRedirectUri);
+        if (codeVerifier != null && !codeVerifier.isBlank()) {
+            body.add("code_verifier", codeVerifier.trim());
+        }
 
         HttpEntity<MultiValueMap<String, String>> requestEntity = new HttpEntity<>(body, headers);
 
@@ -260,9 +405,11 @@ public class QuickBiteTokenValidator {
                 return response.getBody();
             }
             throw new AppException("Failed to exchange authorization code with QuickBite", HttpStatus.UNAUTHORIZED);
+        } catch (AppException ae) {
+            throw ae;
         } catch (Exception ex) {
             log.error("QuickBite Authorization Code exchange failed: {}", ex.getMessage());
-            throw new AppException("Invalid or expired QuickBite authorization code: " + ex.getMessage(), HttpStatus.UNAUTHORIZED);
+            throw new AppException("Invalid or expired QuickBite authorization code", HttpStatus.UNAUTHORIZED);
         }
     }
 
@@ -270,6 +417,9 @@ public class QuickBiteTokenValidator {
         String sub = jwt.getSubject();
         if (sub == null || sub.isBlank()) {
             sub = jwt.getClaimAsString("sub");
+        }
+        if (sub == null || sub.isBlank()) {
+            throw new AppException("QuickBite SSO token is missing required 'sub' claim", HttpStatus.UNAUTHORIZED);
         }
 
         String username = jwt.getClaimAsString("preferred_username");
@@ -287,6 +437,7 @@ public class QuickBiteTokenValidator {
         if (email == null || email.isBlank()) {
             email = username.toLowerCase() + "@quickbite.internal";
         }
+        boolean emailVerified = parseBooleanClaim(jwt.getClaim("email_verified"));
 
         String fullName = jwt.getClaimAsString("name");
         if (fullName == null || fullName.isBlank()) {
@@ -303,6 +454,7 @@ public class QuickBiteTokenValidator {
                 .sub(sub)
                 .username(username)
                 .email(email)
+                .emailVerified(emailVerified)
                 .fullName(fullName)
                 .rawRoles(rawRoles)
                 .mappedRole(mappedRole)
@@ -329,6 +481,9 @@ public class QuickBiteTokenValidator {
 
         Map<String, Object> body = response.getBody();
         String sub = Objects.toString(body.get("sub"), null);
+        if (sub == null || sub.isBlank()) {
+            throw new AppException("QuickBite UserInfo response is missing required 'sub' claim", HttpStatus.UNAUTHORIZED);
+        }
         String username = Objects.toString(
                 body.getOrDefault("preferred_username",
                         body.getOrDefault("name",
@@ -339,6 +494,7 @@ public class QuickBiteTokenValidator {
                 body.get("email"),
                 username.toLowerCase() + "@quickbite.internal"
         );
+        boolean emailVerified = parseBooleanClaim(body.get("email_verified"));
         String fullName = Objects.toString(
                 body.getOrDefault("name",
                         body.getOrDefault("given_name", username)),
@@ -352,10 +508,21 @@ public class QuickBiteTokenValidator {
                 .sub(sub)
                 .username(username)
                 .email(email)
+                .emailVerified(emailVerified)
                 .fullName(fullName)
                 .rawRoles(rawRoles)
                 .mappedRole(mappedRole)
                 .build();
+    }
+
+    private boolean parseBooleanClaim(Object claim) {
+        if (claim instanceof Boolean b) {
+            return b;
+        }
+        if (claim instanceof String s) {
+            return Boolean.parseBoolean(s.trim());
+        }
+        return false;
     }
 
     @SuppressWarnings("unchecked")

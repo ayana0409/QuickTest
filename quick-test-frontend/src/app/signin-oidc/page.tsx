@@ -64,6 +64,17 @@ function SigninOidcContent() {
       return;
     }
 
+    const returnedState = searchParams.get('state');
+    const savedState = sessionStorage.getItem('quickbite_sso_state');
+    if (savedState && returnedState !== savedState) {
+      sessionStorage.removeItem('quickbite_sso_state');
+      sessionStorage.removeItem('quickbite_sso_code_verifier');
+      setErrorMessage('Phiên đăng nhập không hợp lệ (state mismatch). Vui lòng thử lại.');
+      return;
+    }
+
+    const codeVerifier = sessionStorage.getItem('quickbite_sso_code_verifier');
+    sessionStorage.removeItem('quickbite_sso_code_verifier');
     const redirectUri = `${window.location.origin}/signin-oidc`;
 
     // 15 seconds safety timeout
@@ -76,8 +87,8 @@ function SigninOidcContent() {
       });
     }, 15000);
 
-    // Execute code exchange directly
-    authenticateQuickBiteCode(code, redirectUri)
+    // Execute code exchange with PKCE verifier
+    authenticateQuickBiteCode(code, redirectUri, codeVerifier)
       .then((data) => {
         clearTimeout(timeoutId);
         setIsSuccess(true);

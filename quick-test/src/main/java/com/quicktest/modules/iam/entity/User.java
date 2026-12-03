@@ -105,11 +105,13 @@ public class User {
     }
 
     /**
-     * Domain method: Link existing user account with QuickBite SSO subject ID.
+     * Domain method: Link existing user account with QuickBite SSO subject ID and clear local password hash.
      */
     public void linkSso(String ssoSubjectId) {
         this.ssoSubjectId = ssoSubjectId;
         this.authProvider = AuthProvider.QUICK_BITE_SSO;
+        this.password = null;
+        incrementTokenVersion();
     }
 
     /**
