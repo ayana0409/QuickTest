@@ -2,6 +2,8 @@ package com.quicktest.core.security.sso;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.JOSEObjectType;
+import com.nimbusds.jose.proc.DefaultJOSEObjectTypeVerifier;
 import com.quicktest.core.exception.AppException;
 import com.quicktest.modules.iam.entity.Role;
 import lombok.extern.slf4j.Slf4j;
@@ -135,7 +137,15 @@ public class QuickBiteTokenValidator {
             synchronized (this) {
                 if (jwtDecoder == null) {
                     try {
-                        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(this.jwkSetUri).build();
+                        // OpenIddict issues RFC 9068 access tokens with JOSE header "typ": "at+jwt"
+                        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(this.jwkSetUri)
+                                .jwtProcessorCustomizer(processor -> processor.setJWSTypeVerifier(
+                                        new DefaultJOSEObjectTypeVerifier<>(
+                                                JOSEObjectType.JWT,
+                                                new JOSEObjectType("at+jwt"),
+                                                null
+                                        )))
+                                .build();
                         List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
                         validators.add(JwtValidators.createDefault());
                         if (this.issuerUri != null && !this.issuerUri.isBlank()) {
