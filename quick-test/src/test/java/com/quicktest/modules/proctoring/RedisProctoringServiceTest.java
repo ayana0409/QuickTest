@@ -59,6 +59,7 @@ class RedisProctoringServiceTest {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(redisTemplate.opsForList()).thenReturn(listOperations);
         when(valueOperations.get(anyString())).thenReturn(null);
+        when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
         when(valueOperations.increment(anyString())).thenReturn(2L);
 
         ViolationReportMessage report = ViolationReportMessage.builder()
@@ -86,6 +87,7 @@ class RedisProctoringServiceTest {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(redisTemplate.opsForList()).thenReturn(listOperations);
         when(valueOperations.get(anyString())).thenReturn(null);
+        when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
         when(valueOperations.increment(anyString())).thenReturn(3L);
 
         ViolationReportMessage report = ViolationReportMessage.builder()
@@ -165,5 +167,36 @@ class RedisProctoringServiceTest {
 
         assertThat(service.validateActiveSessionToken(attemptId, "sess_active_999")).isTrue();
         assertThat(service.validateActiveSessionToken(attemptId, "sess_stale_000")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Should deduplicate per ViolationType so camera errors do not mask TAB_SWITCH")
+    void recordViolation_DedupPerViolationType() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(valueOperations.get(anyString())).thenReturn(null);
+        when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        when(valueOperations.increment(anyString())).thenReturn(1L, 2L);
+
+        ViolationReportMessage cameraReport = ViolationReportMessage.builder()
+                .attemptId(attemptId)
+                .violationType(ViolationType.NO_FACE_DETECTED)
+                .build();
+        ViolationReportMessage tabReport = ViolationReportMessage.builder()
+                .attemptId(attemptId)
+                .violationType(ViolationType.TAB_SWITCH)
+                .build();
+
+        service.recordViolationInMemory(attemptId, examId, 5, Duration.ofMinutes(45), cameraReport);
+        service.recordViolationInMemory(attemptId, examId, 5, Duration.ofMinutes(45), tabReport);
+
+        verify(valueOperations).setIfAbsent(
+                eq("quicktest:attempt:" + attemptId + ":violation_dedup:NO_FACE_DETECTED"),
+                eq("NO_FACE_DETECTED"),
+                eq(Duration.ofSeconds(15)));
+        verify(valueOperations).setIfAbsent(
+                eq("quicktest:attempt:" + attemptId + ":violation_dedup:TAB_SWITCH"),
+                eq("TAB_SWITCH"),
+                eq(Duration.ofSeconds(2)));
     }
 }
