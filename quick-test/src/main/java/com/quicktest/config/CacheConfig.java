@@ -8,7 +8,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.jsontype.impl.LaissezFaireSubTypeValidator;
+import com.fasterxml.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
+import com.fasterxml.jackson.databind.jsontype.PolymorphicTypeValidator;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -207,10 +208,11 @@ public class CacheConfig implements CachingConfigurer {
         // Tolerate unknown fields when cached DTOs evolve
         mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
-        // Embed '@class' type metadata for all non-final types so that
-        // concrete sub-types (PageImpl, PageRequest, ...) survive the round-trip
+        PolymorphicTypeValidator ptv = buildSafePolymorphicTypeValidator();
+
+        // Embed '@class' type metadata only for whitelisted non-final types
         mapper.activateDefaultTyping(
-                LaissezFaireSubTypeValidator.instance,
+                ptv,
                 ObjectMapper.DefaultTyping.NON_FINAL,
                 JsonTypeInfo.As.PROPERTY);
 
@@ -220,6 +222,21 @@ public class CacheConfig implements CachingConfigurer {
         mapper.addMixIn(PageRequest.class, PageRequestMixin.class);
 
         return mapper;
+    }
+
+    /**
+     * Restrictive PolymorphicTypeValidator whitelisting only internal QuickTest models
+     * and standard Java/Spring Data collection & time types.
+     */
+    public static PolymorphicTypeValidator buildSafePolymorphicTypeValidator() {
+        return BasicPolymorphicTypeValidator.builder()
+                .allowIfBaseType("com.quicktest.")
+                .allowIfSubType("com.quicktest.")
+                .allowIfSubType("java.util.")
+                .allowIfSubType("java.time.")
+                .allowIfSubType("java.lang.")
+                .allowIfSubType("org.springframework.data.domain.")
+                .build();
     }
 
     // =========================================================================

@@ -55,6 +55,9 @@ public class QuestionServiceImpl implements QuestionService {
     private final MediaDeleteProducer mediaDeleteProducer;
     private final RabbitTemplate rabbitTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.quicktest.config.CloudinaryProperties cloudinaryProperties;
+
     @Override
     @Transactional
     @AuditLog(module = "QUESTION", action = "ADD_QUESTION")
@@ -74,6 +77,7 @@ public class QuestionServiceImpl implements QuestionService {
         // Validate question must have either text content or an image URL
         boolean hasContent = request.getContent() != null && !request.getContent().trim().isEmpty();
         boolean hasImage = request.getImageUrl() != null && !request.getImageUrl().trim().isEmpty();
+        validateQuestionMedia(request.getImageUrl(), request.getImagePublicId());
         if (!hasContent && !hasImage) {
             throw new AppException("Question must have either text content or an image URL");
         }
@@ -133,6 +137,34 @@ public class QuestionServiceImpl implements QuestionService {
         return QuestionResponse.fromEntity(savedQuestion);
     }
 
+    private void validateQuestionMedia(String imageUrl, String imagePublicId) {
+        if (imageUrl != null && !imageUrl.isBlank()) {
+            String trimmedUrl = imageUrl.trim();
+            if ("pending:upload".equals(trimmedUrl)) {
+                return;
+            }
+            if (trimmedUrl.contains("..")) {
+                throw new AppException("Invalid image URL");
+            }
+            String cloudName = (cloudinaryProperties != null && cloudinaryProperties.getCloudName() != null)
+                    ? cloudinaryProperties.getCloudName().trim()
+                    : "";
+            String expectedPrefix = (!cloudName.isEmpty() && !"xxx".equalsIgnoreCase(cloudName))
+                    ? "https://res.cloudinary.com/" + cloudName + "/image/upload/"
+                    : "https://res.cloudinary.com/";
+            if (!trimmedUrl.startsWith(expectedPrefix)) {
+                throw new AppException("Image URL must originate from the authorized Cloudinary storage");
+            }
+        }
+        if (imagePublicId != null && !imagePublicId.isBlank()) {
+            String trimmedPid = imagePublicId.trim();
+            if (trimmedPid.contains("..")
+                    || (!trimmedPid.startsWith("quick-test/questions/") && !trimmedPid.startsWith("quick-test/options/"))) {
+                throw new AppException("Invalid imagePublicId prefix");
+            }
+        }
+    }
+
     @Override
     @Transactional
     @AuditLog(module = "QUESTION", action = "UPDATE_QUESTION")
@@ -151,6 +183,7 @@ public class QuestionServiceImpl implements QuestionService {
 
         boolean hasContent = request.getContent() != null && !request.getContent().trim().isEmpty();
         boolean hasImage = request.getImageUrl() != null && !request.getImageUrl().trim().isEmpty();
+        validateQuestionMedia(request.getImageUrl(), request.getImagePublicId());
         if (!hasContent && !hasImage) {
             throw new AppException("Question must have either text content or an image URL");
         }
@@ -346,6 +379,7 @@ public class QuestionServiceImpl implements QuestionService {
 
         boolean hasContent = request.getContent() != null && !request.getContent().trim().isEmpty();
         boolean hasImage = request.getImageUrl() != null && !request.getImageUrl().trim().isEmpty();
+        validateQuestionMedia(request.getImageUrl(), request.getImagePublicId());
         if (!hasContent && !hasImage) {
             throw new AppException("Question must have either text content or an image");
         }

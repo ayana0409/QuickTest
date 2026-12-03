@@ -2,53 +2,53 @@ package com.quicktest.core.ratelimit.util;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import java.util.regex.Pattern;
+
 /**
- * Utility resolving real client IP behind reverse proxies, CDNs, or load balancers.
+ * Utility resolving validated client IP addresses.
+ * Relies on Spring's ForwardedHeaderFilter (server.forward-headers-strategy=framework)
+ * for trusted reverse proxies (Traefik / cloudflared tunnel) rather than trusting
+ * arbitrary client-supplied forwarding headers.
  */
 public final class ClientIpResolver {
 
-    private static final String[] IP_HEADER_CANDIDATES = {
-            "X-Forwarded-For",
-            "X-Real-IP",
-            "Proxy-Client-IP",
-            "WL-Proxy-Client-IP",
-            "HTTP_X_FORWARDED_FOR",
-            "HTTP_X_FORWARDED",
-            "HTTP_X_CLUSTER_CLIENT_IP",
-            "HTTP_CLIENT_IP",
-            "HTTP_FORWARDED_FOR",
-            "HTTP_FORWARDED",
-            "HTTP_VIA",
-            "REMOTE_ADDR"
-    };
+    private static final int MAX_IP_LENGTH = 45;
+    private static final Pattern IPV4_PATTERN = Pattern.compile(
+            "^((25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)$");
+    private static final Pattern IPV6_PATTERN = Pattern.compile(
+            "^[0-9a-fA-F:]+(%[0-9a-zA-Z._-]+)?$");
 
     private ClientIpResolver() {
     }
 
     /**
-     * Resolve the originating client IP address from the request headers or socket address.
+     * Resolve and validate the originating client IP address from request.getRemoteAddr().
      */
     public static String getClientIp(HttpServletRequest request) {
         if (request == null) {
             return "unknown";
         }
-
-        for (String header : IP_HEADER_CANDIDATES) {
-            String ipList = request.getHeader(header);
-            if (ipList != null && !ipList.isBlank() && !"unknown".equalsIgnoreCase(ipList)) {
-                // First IP in comma-separated list is the client origin
-                String clientIp = ipList.split(",")[0].trim();
-                if (isValidIp(clientIp)) {
-                    return clientIp;
-                }
-            }
-        }
-
         String remoteAddr = request.getRemoteAddr();
-        return (remoteAddr != null && !remoteAddr.isBlank()) ? remoteAddr : "unknown";
+        if (remoteAddr == null || remoteAddr.isBlank()) {
+            return "unknown";
+        }
+        String trimmed = remoteAddr.trim();
+        if (trimmed.length() > MAX_IP_LENGTH) {
+            return "unknown";
+        }
+        if (isValidIpFormat(trimmed)) {
+            return trimmed;
+        }
+        return "unknown";
     }
 
-    private static boolean isValidIp(String ip) {
-        return ip != null && !ip.isBlank() && !"unknown".equalsIgnoreCase(ip);
+    public static boolean isValidIpFormat(String ip) {
+        if (ip == null || ip.isBlank() || ip.length() > MAX_IP_LENGTH) {
+            return false;
+        }
+        if (IPV4_PATTERN.matcher(ip).matches()) {
+            return true;
+        }
+        return ip.contains(":") && IPV6_PATTERN.matcher(ip).matches();
     }
 }

@@ -83,19 +83,45 @@ export async function loginWithQuickBiteCredentials(
   return response.data.data;
 }
 
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function generateCryptoRandomString(byteLength: number = 32): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return toBase64Url(bytes);
+}
+
+async function generatePkceChallenge(codeVerifier: string): Promise<string> {
+  const data = new TextEncoder().encode(codeVerifier);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return toBase64Url(new Uint8Array(digest));
+}
+
 /**
  * Exchange an OAuth2 Authorization Code from QuickBite Identity Service for QuickTest credentials.
  */
 export async function authenticateQuickBiteCode(
   code: string,
-  redirectUri: string
+  redirectUri: string,
+  codeVerifier?: string | null
 ): Promise<LoginResponse> {
+  const payload: { code: string; redirectUri: string; codeVerifier?: string } = {
+    code: code.trim(),
+    redirectUri: redirectUri.trim(),
+  };
+  if (codeVerifier && codeVerifier.trim()) {
+    payload.codeVerifier = codeVerifier.trim();
+  }
+
   const response = await apiClient.post<ApiResponse<LoginResponse>>(
     '/auth/sso/quickbite/code',
-    {
-      code: code.trim(),
-      redirectUri: redirectUri.trim(),
-    },
+    payload,
     {
       showErrorToast: false,
       successMessage: 'Đăng nhập thành công!',
@@ -110,10 +136,10 @@ export async function authenticateQuickBiteCode(
 }
 
 /**
- * Redirect browser directly to QuickBite Identity Service authorization endpoint.
+ * Redirect browser directly to QuickBite Identity Service authorization endpoint with PKCE & cryptographic state.
  * If user has an existing session at Identity Service, it will auto-redirect back seamlessly.
  */
-export function redirectToQuickBiteLogin(callbackUrl?: string | null): void {
+export async function redirectToQuickBiteLogin(callbackUrl?: string | null): Promise<void> {
   const identityUrl = getQuickBiteIdentityUrl().replace(/\/+$/, '');
   const clientId = getQuickBiteClientId();
   const scope = getQuickBiteScope();
@@ -125,8 +151,18 @@ export function redirectToQuickBiteLogin(callbackUrl?: string | null): void {
     sessionStorage.removeItem('quickbite_sso_callback');
   }
 
-  const state = Math.random().toString(36).substring(2, 15);
+  const state = generateCryptoRandomString(24);
   sessionStorage.setItem('quickbite_sso_state', state);
+
+  let pkceParams = '';
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const codeVerifier = generateCryptoRandomString(32);
+    const codeChallenge = await generatePkceChallenge(codeVerifier);
+    sessionStorage.setItem('quickbite_sso_code_verifier', codeVerifier);
+    pkceParams = `&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256`;
+  } else {
+    sessionStorage.removeItem('quickbite_sso_code_verifier');
+  }
 
   const authUrl = `${identityUrl}/connect/authorize?client_id=${encodeURIComponent(
     clientId
@@ -134,9 +170,8 @@ export function redirectToQuickBiteLogin(callbackUrl?: string | null): void {
     scope
   )}&redirect_uri=${encodeURIComponent(
     redirectUri
-  )}&response_mode=query&state=${encodeURIComponent(state)}`;
+  )}&response_mode=query&state=${encodeURIComponent(state)}${pkceParams}`;
 
-  console.log('[QuickBite SSO] Navigating to authorization URL:', authUrl);
   // Redirect directly to external QuickBite Identity Service
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.href = authUrl;
