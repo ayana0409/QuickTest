@@ -99,6 +99,10 @@ public class TeacherAiTaskServiceImpl implements TeacherAiTaskService {
         try {
             TeacherAiTaskDto task = readTaskRaw(taskId);
             if (task != null) {
+                if ("CANCELLED".equalsIgnoreCase(task.getStatus())) {
+                    log.info("[TeacherAiTask] Ignoring completion for cancelled quiz generation task [{}]", taskId);
+                    return;
+                }
                 task.setStatus("COMPLETED");
                 task.setProgressPercent(100);
                 task.setProcessedItems(questions != null ? questions.size() : 0);
@@ -122,6 +126,10 @@ public class TeacherAiTaskServiceImpl implements TeacherAiTaskService {
         try {
             TeacherAiTaskDto task = readTaskRaw(taskId);
             if (task != null) {
+                if ("CANCELLED".equalsIgnoreCase(task.getStatus())) {
+                    log.info("[TeacherAiTask] Ignoring completion for cancelled quiz generation task [{}]", taskId);
+                    return;
+                }
                 task.setStatus("COMPLETED");
                 task.setProgressPercent(100);
                 task.setProcessedItems(task.getTotalItems());
@@ -132,6 +140,19 @@ public class TeacherAiTaskServiceImpl implements TeacherAiTaskService {
             }
         } catch (Exception e) {
             log.warn("[TeacherAiTask] Failed to mark task {} as COMPLETED: {}", taskId, e.getMessage());
+        }
+    }
+
+    @Override
+    public boolean isTaskCancelled(String taskId) {
+        if (taskId == null || taskId.isBlank()) {
+            return false;
+        }
+        try {
+            TeacherAiTaskDto task = readTaskRaw(taskId);
+            return task != null && "CANCELLED".equalsIgnoreCase(task.getStatus());
+        } catch (Exception e) {
+            return false;
         }
     }
 

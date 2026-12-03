@@ -60,6 +60,14 @@ public class AiQuizGeneratorService {
             String documentText,
             AiGenerateQuizRequest request,
             BiConsumer<Integer, String> progressCallback) {
+        return generateQuestions(documentText, request, progressCallback, () -> false);
+    }
+
+    public List<AiGeneratedQuestionDto> generateQuestions(
+            String documentText,
+            AiGenerateQuizRequest request,
+            BiConsumer<Integer, String> progressCallback,
+            java.util.function.BooleanSupplier isCancelled) {
 
         if (documentText == null || documentText.isBlank()) {
             throw new AppException("Document text content is empty", HttpStatus.BAD_REQUEST);
@@ -75,6 +83,11 @@ public class AiQuizGeneratorService {
 
         int pass = 1;
         while (accumulatedQuestions.size() < totalRequested && pass <= MAX_CONTINUATION_PASSES) {
+            if (isCancelled != null && isCancelled.getAsBoolean()) {
+                log.info("[AiQuizGenerator] Generation cancelled before pass {}; returning {} accumulated questions.",
+                        pass, accumulatedQuestions.size());
+                break;
+            }
             int remaining = totalRequested - accumulatedQuestions.size();
             int batchToRequest = Math.min(MAX_BATCH_SIZE_PER_PASS, remaining);
 

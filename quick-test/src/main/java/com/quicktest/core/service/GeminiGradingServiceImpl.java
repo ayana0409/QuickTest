@@ -88,9 +88,6 @@ public class GeminiGradingServiceImpl implements GeminiGradingService {
     private String buildUserPrompt(Question question, List<CandidateAnswer> batchAnswers, double maxPoints, String nonce) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("questionContent", sanitizeDelimiter(question.getContent() != null ? question.getContent() : "[No question text, see diagram]", nonce));
-        if (question.getImageUrl() != null && !question.getImageUrl().isBlank()) {
-            payload.put("referenceImageUrl", sanitizeDelimiter(question.getImageUrl(), nonce));
-        }
         payload.put("maximumAllowedScore", maxPoints);
         payload.put("sampleAnswer", sanitizeDelimiter(question.getSampleAnswer() != null ? question.getSampleAnswer() : "None provided", nonce));
         payload.put("gradingRubric", sanitizeDelimiter(question.getGradingRubric() != null ? question.getGradingRubric() : "General accuracy and completeness", nonce));

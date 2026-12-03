@@ -39,6 +39,9 @@ public interface ExamAttemptRepository extends JpaRepository<ExamAttempt, UUID> 
 
     List<ExamAttempt> findByExamIdAndStatus(UUID examId, AttemptStatus status);
 
+    @Query("SELECT ea FROM ExamAttempt ea JOIN FETCH ea.exam e LEFT JOIN FETCH ea.user u WHERE ea.exam.id = :examId AND ea.status = :status")
+    List<ExamAttempt> findByExamIdAndStatusWithExamAndUser(@Param("examId") UUID examId, @Param("status") AttemptStatus status);
+
     List<ExamAttempt> findByStatusAndExpireAtBefore(AttemptStatus status, java.time.LocalDateTime dateTime);
 
     List<ExamAttempt> findByGuestIdentifierAndExamId(String guestIdentifier, UUID examId);
@@ -46,6 +49,8 @@ public interface ExamAttemptRepository extends JpaRepository<ExamAttempt, UUID> 
     long countByUserIdAndExamId(UUID userId, UUID examId);
 
     long countByGuestIdentifierAndExamId(String guestIdentifier, UUID examId);
+
+    long countByGuestIdentifierIgnoreCaseAndExamId(String guestIdentifier, UUID examId);
 
     long countByExamId(UUID examId);
 
@@ -60,6 +65,8 @@ public interface ExamAttemptRepository extends JpaRepository<ExamAttempt, UUID> 
     List<Object[]> countAttemptsByExamIds(@Param("examIds") List<UUID> examIds);
 
     Optional<ExamAttempt> findFirstByExamIdAndGuestIdentifierAndStatus(UUID examId, String guestIdentifier, AttemptStatus status);
+
+    Optional<ExamAttempt> findFirstByExamIdAndGuestIdentifierIgnoreCaseAndStatus(UUID examId, String guestIdentifier, AttemptStatus status);
 
     Optional<ExamAttempt> findFirstByUserIdAndExamIdAndStatus(UUID userId, UUID examId, AttemptStatus status);
 
@@ -202,10 +209,10 @@ public interface ExamAttemptRepository extends JpaRepository<ExamAttempt, UUID> 
               COALESCE(SUM(CASE WHEN status = 'AWAITING_MANUAL_GRADING' THEN 1 ELSE 0 END), 0),
               COALESCE(SUM(CASE WHEN status = 'IN_PROGRESS' THEN 1 ELSE 0 END), 0),
               COALESCE(SUM(CASE WHEN status = 'DISQUALIFIED' THEN 1 ELSE 0 END), 0),
-              AVG(total_score),
-              MAX(total_score),
-              MIN(total_score),
-              COALESCE(SUM(CASE WHEN total_score IS NOT NULL THEN 1 ELSE 0 END), 0),
+              AVG(CASE WHEN status = 'SUBMITTED' AND total_score IS NOT NULL THEN total_score ELSE NULL END),
+              MAX(CASE WHEN status = 'SUBMITTED' AND total_score IS NOT NULL THEN total_score ELSE NULL END),
+              MIN(CASE WHEN status = 'SUBMITTED' AND total_score IS NOT NULL THEN total_score ELSE NULL END),
+              COALESCE(SUM(CASE WHEN status = 'SUBMITTED' AND total_score IS NOT NULL THEN 1 ELSE 0 END), 0),
               COALESCE(SUM(violation_count), 0),
               MAX(violation_count),
               COALESCE(SUM(CASE WHEN violation_count > 0 THEN 1 ELSE 0 END), 0),
@@ -233,13 +240,14 @@ public interface ExamAttemptRepository extends JpaRepository<ExamAttempt, UUID> 
                 ea.submitTime,
                 ea.status,
                 ea.totalScore,
-                COUNT(vl.id)
+                COUNT(vl.id),
+                e.showResultsToStudents
             )
             FROM ExamAttempt ea
             JOIN ea.exam e
             LEFT JOIN com.quicktest.modules.proctoring.entity.ViolationLog vl ON vl.examAttempt = ea
             WHERE ea.user.id = :userId
-            GROUP BY ea.id, e.id, e.title, ea.startTime, ea.submitTime, ea.status, ea.totalScore
+            GROUP BY ea.id, e.id, e.title, ea.startTime, ea.submitTime, ea.status, ea.totalScore, e.showResultsToStudents
             ORDER BY ea.startTime DESC
             """,
             countQuery = """
@@ -336,11 +344,12 @@ public interface ExamAttemptRepository extends JpaRepository<ExamAttempt, UUID> 
                    COALESCE(SUM(CASE WHEN a.status = 'SUBMITTED' THEN 1 ELSE 0 END), 0),
                    COALESCE(SUM(CASE WHEN a.status = 'AWAITING_MANUAL_GRADING' THEN 1 ELSE 0 END), 0),
                    COALESCE(SUM(CASE WHEN a.status = 'DISQUALIFIED' THEN 1 ELSE 0 END), 0),
-                   AVG(CASE WHEN a.status = 'SUBMITTED' AND a.total_score IS NOT NULL THEN a.total_score END),
-                   MAX(CASE WHEN a.status = 'SUBMITTED' AND a.total_score IS NOT NULL THEN a.total_score END),
+                   AVG(CASE WHEN a.status = 'SUBMITTED' AND a.total_score IS NOT NULL AND COALESCE(e.show_results_to_students, true) = true THEN a.total_score END),
+                   MAX(CASE WHEN a.status = 'SUBMITTED' AND a.total_score IS NOT NULL AND COALESCE(e.show_results_to_students, true) = true THEN a.total_score END),
                    COALESCE(SUM(COALESCE(a.violation_count, 0)), 0),
                    COALESCE(SUM(CASE WHEN COALESCE(a.violation_count, 0) > 0 THEN 1 ELSE 0 END), 0)
             FROM exam_attempts a
+            JOIN exams e ON e.id = a.exam_id
             WHERE a.user_id = :userId
             """, nativeQuery = true)
     Object[] computeStudentAttemptMetrics(@Param("userId") UUID userId);

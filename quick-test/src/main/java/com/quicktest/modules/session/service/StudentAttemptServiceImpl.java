@@ -97,7 +97,10 @@ public class StudentAttemptServiceImpl implements StudentAttemptService {
                                 }
 
                                 for (StudentAttemptSummaryDto summary : summaries) {
-                                        if (summary.getExamId() != null
+                                        if (Boolean.FALSE.equals(summary.getShowResultsToStudents())) {
+                                                summary.setAwardedScore(null);
+                                                summary.setMaxScore(null);
+                                        } else if (summary.getExamId() != null
                                                         && maxScoreByExamId.containsKey(summary.getExamId())) {
                                                 summary.setMaxScore(maxScoreByExamId.get(summary.getExamId()));
                                         }
@@ -327,13 +330,16 @@ public class StudentAttemptServiceImpl implements StudentAttemptService {
                                                 Duration.between(now, activeAttempt.getExpireAt()).getSeconds());
                         }
 
-                        // Historical performance and scores across attempts
+                        // Historical performance and scores across attempts (respecting showResultsToStudents)
+                        boolean showResults = !Boolean.FALSE.equals(exam.getShowResultsToStudents());
                         ExamAttempt latestAttempt = examAttempts.get(0); // Recent first
                         Double highestScore = null;
-                        for (ExamAttempt ea : examAttempts) {
-                                if (ea.getTotalScore() != null) {
-                                        if (highestScore == null || ea.getTotalScore() > highestScore) {
-                                                highestScore = ea.getTotalScore();
+                        if (showResults) {
+                                for (ExamAttempt ea : examAttempts) {
+                                        if (ea.getTotalScore() != null) {
+                                                if (highestScore == null || ea.getTotalScore() > highestScore) {
+                                                        highestScore = ea.getTotalScore();
+                                                }
                                         }
                                 }
                         }
@@ -366,8 +372,8 @@ public class StudentAttemptServiceImpl implements StudentAttemptService {
                                         .activeAttemptRemainingSeconds(activeRemainingSeconds)
                                         .latestAttemptId(latestAttempt.getId())
                                         .latestAttemptStatus(latestAttempt.getStatus())
-                                        .latestScore(latestAttempt.getTotalScore())
-                                        .highestScore(highestScore)
+                                        .latestScore(showResults ? latestAttempt.getTotalScore() : null)
+                                        .highestScore(showResults ? highestScore : null)
                                         .latestSubmittedAt(latestAttempt.getSubmitTime())
                                         .lastAttemptedAt(latestAttempt.getStartTime())
                                         .build());

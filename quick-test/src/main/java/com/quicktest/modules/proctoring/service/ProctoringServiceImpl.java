@@ -1,5 +1,6 @@
 package com.quicktest.modules.proctoring.service;
 
+import com.quicktest.config.CacheEvictionService;
 import com.quicktest.core.common.PageResponse;
 import com.quicktest.core.exception.AppException;
 import com.quicktest.core.exception.ResourceNotFoundException;
@@ -24,9 +25,12 @@ import com.quicktest.modules.session.service.ExamSubmissionProducer;
 import com.quicktest.modules.session.service.RedisExamSessionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.redis.core.RedisOperations;
 import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -72,6 +76,18 @@ public class ProctoringServiceImpl implements ProctoringService {
     private final ProctoringQueryService proctoringQueryService;
     private final CandidateAccessGuard candidateAccessGuard;
 
+    @Autowired(required = false)
+    private RedisProctoringService redisProctoringService;
+
+    @Autowired(required = false)
+    private CacheEvictionService cacheEvictionService;
+
+    private void evictStudentDashboardCache(UUID userId) {
+        if (cacheEvictionService != null) {
+            cacheEvictionService.evictStudentDashboard(userId);
+        }
+    }
+
     @Override
     @Transactional
     public ViolationAlertMessage recordViolation(UUID attemptId, ViolationReportMessage report, UUID authenticatedUserId) {
@@ -91,7 +107,7 @@ public class ProctoringServiceImpl implements ProctoringService {
         ExamAttempt attempt = examAttemptRepository.findByIdWithExamAndUser(attemptId)
                 .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
 
-        // Strictly verify attempt ownership (rejects anonymous callers on user attempts and missing/mismatched guestId on guest attempts)
+        // Strictly verify attempt ownership
         if (candidateAccessGuard != null) {
             candidateAccessGuard.verifyAttemptOwnership(attempt, authenticatedUserId, guestIdentifier);
         } else {
@@ -110,6 +126,25 @@ public class ProctoringServiceImpl implements ProctoringService {
                 ? candidateAccessGuard.validateEvidenceUrl(attemptId, report.getEvidenceUrl())
                 : report.getEvidenceUrl();
 
+        Exam exam = attempt.getExam();
+        int maxAllowed = (exam.getMaxViolations() != null && exam.getMaxViolations() > 0)
+                ? exam.getMaxViolations()
+                : DEFAULT_MAX_VIOLATIONS;
+
+        // If attempt is already DISQUALIFIED, return disqualified alert so client immediately locks screen
+        if (attempt.getStatus() == AttemptStatus.DISQUALIFIED) {
+            return ViolationAlertMessage.builder()
+                    .attemptId(attemptId)
+                    .violationType(report.getViolationType())
+                    .violationCount(attempt.getViolationCount() != null ? attempt.getViolationCount() : maxAllowed)
+                    .maxAllowed(maxAllowed)
+                    .remainingAllowed(0)
+                    .disqualified(true)
+                    .message("Bài thi đã bị đình chỉ do vi phạm quy chế thi.")
+                    .timestamp(LocalDateTime.now())
+                    .build();
+        }
+
         // Only record violations if attempt is actively in progress
         if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
             log.warn("Attempt {} is not IN_PROGRESS (status: {}). Rejecting violation recording.",
@@ -117,11 +152,7 @@ public class ProctoringServiceImpl implements ProctoringService {
             throw new AppException("Cannot report violations for an exam attempt that is not IN_PROGRESS", HttpStatus.BAD_REQUEST);
         }
 
-        Exam exam = attempt.getExam();
         boolean isProctoringEnabled = exam.getIsProctoringEnabled() != null && exam.getIsProctoringEnabled();
-        int maxAllowed = (exam.getMaxViolations() != null && exam.getMaxViolations() > 0)
-                ? exam.getMaxViolations()
-                : DEFAULT_MAX_VIOLATIONS;
 
         // If proctoring is not enabled by the instructor, bypass violation recording
         if (!isProctoringEnabled) {
@@ -139,7 +170,46 @@ public class ProctoringServiceImpl implements ProctoringService {
                     .build();
         }
 
-        // 1. Atomic Redis Counter increment
+        report.setAttemptId(attemptId);
+        report.setEvidenceUrl(safeEvidenceUrl);
+
+        if (redisProctoringService != null) {
+            Duration remainingDuration = attempt.getExpireAt() != null
+                    ? Duration.between(LocalDateTime.now(), attempt.getExpireAt())
+                    : Duration.ofHours(4);
+            if (remainingDuration.isNegative()) {
+                remainingDuration = Duration.ofMinutes(5);
+            }
+
+            ViolationAlertMessage alert = redisProctoringService.recordViolationInMemory(
+                    attemptId, exam.getId(), maxAllowed, remainingDuration, report);
+
+            // Broadcast STOMP fallback to candidate & teacher monitoring room (QuickNotify already sent by RedisProctoringService)
+            broadcastToCandidateStompOnly(attempt, alert);
+            String desc = (report.getDescription() != null && !report.getDescription().isBlank())
+                    ? report.getDescription().trim()
+                    : "Detected rule violation: " + report.getViolationType().name();
+            CandidateViolationEvent teacherEvent = CandidateViolationEvent.builder()
+                    .attemptId(attemptId)
+                    .examId(exam.getId())
+                    .candidateName(resolveCandidateName(attempt))
+                    .candidateIdentifier(resolveCandidateIdentifier(attempt))
+                    .violationType(report.getViolationType())
+                    .violationCount(alert.getViolationCount())
+                    .description(desc)
+                    .evidenceUrl(safeEvidenceUrl)
+                    .disqualified(Boolean.TRUE.equals(alert.getDisqualified()))
+                    .timestamp(LocalDateTime.now())
+                    .build();
+            broadcastToTeacher(exam.getId(), teacherEvent);
+
+            if (Boolean.TRUE.equals(alert.getDisqualified())) {
+                finalizeDisqualifiedAttempt(attempt, alert.getViolationCount(), maxAllowed);
+            }
+            return alert;
+        }
+
+        // Fallback path when RedisProctoringService is not wired (isolated unit tests)
         String countKey = String.format(KEY_VIOLATIONS_COUNT, attemptId);
         Long redisCount = stringRedisTemplate.opsForValue().increment(countKey);
         stringRedisTemplate.expire(countKey, REDIS_KEY_TTL);
@@ -150,7 +220,6 @@ public class ProctoringServiceImpl implements ProctoringService {
 
         int currentTotal = redisCount != null ? redisCount.intValue() : (attempt.getViolationCount() + 1);
 
-        // 2. Persist audit log entry to database
         ViolationLog logEntry = ViolationLog.builder()
                 .examAttempt(attempt)
                 .violationType(report.getViolationType())
@@ -161,10 +230,8 @@ public class ProctoringServiceImpl implements ProctoringService {
                 .build();
         violationLogRepository.save(logEntry);
 
-        // 3. Update attempt violation count in database
         attempt.setViolationCount(currentTotal);
 
-        // 4. Check threshold for automatic disqualification
         boolean isDisqualified = currentTotal >= maxAllowed;
         if (isDisqualified) {
             log.warn("Attempt {} has exceeded violation threshold ({}/{}). Auto-disqualifying candidate.",
@@ -179,37 +246,75 @@ public class ProctoringServiceImpl implements ProctoringService {
                 : String.format("Violation detected: %s. Total violations: %d/%d. Remaining warnings: %d.",
                         report.getViolationType().name(), currentTotal, maxAllowed, remaining);
 
-        // 5. Construct alert message
         ViolationAlertMessage alertMessage = ViolationAlertMessage.builder()
                 .attemptId(attemptId)
                 .violationType(report.getViolationType())
                 .violationCount(currentTotal)
                 .maxAllowed(maxAllowed)
                 .remainingAllowed(remaining)
+                .evidenceUrl(safeEvidenceUrl)
                 .disqualified(isDisqualified)
                 .message(alertText)
                 .timestamp(LocalDateTime.now())
                 .build();
 
-        // 6. Push real-time alert to candidate channel
         broadcastToCandidate(attempt, alertMessage);
 
-        // 7. Push real-time event to teacher monitoring channel
         CandidateViolationEvent teacherEvent = CandidateViolationEvent.builder()
                 .attemptId(attemptId)
-                .examId(attempt.getExam().getId())
+                .examId(exam.getId())
                 .candidateName(resolveCandidateName(attempt))
                 .candidateIdentifier(resolveCandidateIdentifier(attempt))
                 .violationType(report.getViolationType())
                 .violationCount(currentTotal)
                 .description(logEntry.getDescription())
+                .evidenceUrl(safeEvidenceUrl)
                 .disqualified(isDisqualified)
                 .timestamp(LocalDateTime.now())
                 .build();
 
-        broadcastToTeacher(attempt.getExam().getId(), teacherEvent);
+        broadcastToTeacher(exam.getId(), teacherEvent);
 
         return alertMessage;
+    }
+
+    private void finalizeDisqualifiedAttempt(ExamAttempt attempt, Integer violationCount, int maxAllowedViolations) {
+        UUID attemptId = attempt.getId();
+        Exam exam = attempt.getExam();
+        log.warn("Attempt {} reached violation limit ({}/{}). Finalizing disqualified attempt.",
+                attemptId, violationCount, maxAllowedViolations);
+        attempt.setStatus(AttemptStatus.DISQUALIFIED);
+        attempt.setViolationCount(violationCount);
+        examAttemptRepository.save(attempt);
+        if (attempt.getUser() != null) {
+            evictStudentDashboardCache(attempt.getUser().getId());
+        }
+
+        boolean lockAcquired = redisExamSessionService.acquireSubmissionLock(attemptId, 300L);
+        if (!lockAcquired) {
+            log.info("Submission lock already active for disqualified attemptId: {}; skipping duplicate RabbitMQ publish.", attemptId);
+            return;
+        }
+        try {
+            Map<UUID, SaveAnswerRequest> draftAnswers = redisExamSessionService.getDraftAnswers(attemptId);
+            boolean showResults = exam == null || !Boolean.FALSE.equals(exam.getShowResultsToStudents());
+            SubmissionMessage message = SubmissionMessage.builder()
+                    .attemptId(attemptId)
+                    .examId(exam.getId())
+                    .examTitle(exam.getTitle())
+                    .userId(attempt.getUser() != null ? attempt.getUser().getId() : null)
+                    .guestIdentifier(attempt.getGuestIdentifier())
+                    .candidateName(resolveCandidateName(attempt))
+                    .showResultsToStudents(showResults)
+                    .submitTime(LocalDateTime.now())
+                    .answers(draftAnswers)
+                    .build();
+
+            examSubmissionProducer.sendSubmissionMessage(message);
+        } catch (Exception ex) {
+            redisExamSessionService.releaseSubmissionLock(attemptId);
+            log.error("Failed to enqueue submission message on auto-disqualification for attemptId: {}", attemptId, ex);
+        }
     }
 
     @Override
@@ -230,17 +335,58 @@ public class ProctoringServiceImpl implements ProctoringService {
 
         verifyExamOwnership(exam, currentTeacher);
 
-        Page<ExamAttempt> attemptsPage;
         boolean hasSearch = search != null && !search.trim().isEmpty();
+        boolean needsLiveHydrationFilterOrSort = hasViolation != null
+                || (pageable != null && pageable.getSort().getOrderFor("violationCount") != null);
 
-        if (Boolean.TRUE.equals(hasViolation)) {
-            if (hasSearch) {
-                String pattern = "%" + search.trim().toLowerCase() + "%";
-                attemptsPage = examAttemptRepository.searchAttemptsByExamIdAndViolations(examId, 0, pattern, pageable);
-            } else {
-                attemptsPage = examAttemptRepository.findByExamIdAndViolationCountGreaterThan(examId, 0, pageable);
+        if (needsLiveHydrationFilterOrSort) {
+            List<ExamAttempt> allAttempts = hasSearch
+                    ? examAttemptRepository.searchAttemptsByExamId(
+                            examId, "%" + search.trim().toLowerCase() + "%", Pageable.unpaged()).getContent()
+                    : examAttemptRepository.findByExamId(examId, Pageable.unpaged()).getContent();
+
+            if (allAttempts.isEmpty()) {
+                return PageResponse.from(new PageImpl<>(Collections.emptyList(), pageable, 0));
             }
-        } else if (hasSearch && status != null) {
+
+            List<AttemptMonitorResponse> hydrated = hydrateMonitorResponses(examId, allAttempts);
+            List<AttemptMonitorResponse> filtered = hydrated.stream()
+                    .filter(item -> status == null || item.getStatus() == status)
+                    .filter(item -> {
+                        if (hasViolation == null)
+                            return true;
+                        int count = item.getViolationCount() != null ? item.getViolationCount() : 0;
+                        return Boolean.TRUE.equals(hasViolation) ? count > 0 : count == 0;
+                    })
+                    .collect(Collectors.toList());
+
+            if (pageable != null && pageable.getSort().getOrderFor("violationCount") != null) {
+                Sort.Order order = pageable.getSort().getOrderFor("violationCount");
+                Comparator<AttemptMonitorResponse> cmp = Comparator.comparingInt(
+                        a -> a.getViolationCount() != null ? a.getViolationCount() : 0);
+                if (order.isDescending()) {
+                    cmp = cmp.reversed();
+                }
+                filtered.sort(cmp);
+            }
+
+            int start = pageable != null && pageable.isPaged() ? (int) pageable.getOffset() : 0;
+            int end = pageable != null && pageable.isPaged()
+                    ? Math.min(start + pageable.getPageSize(), filtered.size())
+                    : filtered.size();
+            List<AttemptMonitorResponse> pageSlice = start < filtered.size()
+                    ? filtered.subList(start, end)
+                    : Collections.emptyList();
+
+            Page<AttemptMonitorResponse> responsePage = new PageImpl<>(
+                    pageSlice,
+                    pageable != null ? pageable : Pageable.unpaged(),
+                    filtered.size());
+            return PageResponse.from(responsePage);
+        }
+
+        Page<ExamAttempt> attemptsPage;
+        if (hasSearch && status != null) {
             String pattern = "%" + search.trim().toLowerCase() + "%";
             attemptsPage = examAttemptRepository.searchAttemptsByExamIdAndStatus(examId, status, pattern, pageable);
         } else if (hasSearch) {
@@ -256,6 +402,13 @@ public class ProctoringServiceImpl implements ProctoringService {
         if (attempts.isEmpty()) {
             return PageResponse.from(attemptsPage.map(ea -> null));
         }
+
+        List<AttemptMonitorResponse> content = hydrateMonitorResponses(examId, attempts);
+        Page<AttemptMonitorResponse> responsePage = new PageImpl<>(content, pageable, attemptsPage.getTotalElements());
+        return PageResponse.from(responsePage);
+    }
+
+    private List<AttemptMonitorResponse> hydrateMonitorResponses(UUID examId, List<ExamAttempt> attempts) {
 
         // Pipelined Redis batch fetch: retrieve all violation counts and online heartbeats in a SINGLE network round-trip!
         final int n = attempts.size();
@@ -297,7 +450,8 @@ public class ProctoringServiceImpl implements ProctoringService {
                 if (countObj != null) {
                     try {
                         effectiveViolationCount = Integer.parseInt(countObj.toString());
-                    } catch (NumberFormatException ignored) {}
+                    } catch (NumberFormatException ignored) {
+                    }
                 }
             }
 
@@ -339,8 +493,7 @@ public class ProctoringServiceImpl implements ProctoringService {
                     .build());
         }
 
-        Page<AttemptMonitorResponse> responsePage = new PageImpl<>(content, pageable, attemptsPage.getTotalElements());
-        return PageResponse.from(responsePage);
+        return content;
     }
 
     @Override
@@ -385,16 +538,18 @@ public class ProctoringServiceImpl implements ProctoringService {
         List<ViolationLogResponse> recentResponses;
 
         if (attempt.getStatus() == AttemptStatus.IN_PROGRESS) {
-            // Live attempt: retrieve uncommitted violation events from Redis cache
+            // Live attempt: retrieve uncommitted violation events from Redis cache (newest 10 first)
             List<ViolationLogResponse> liveLogs = proctoringQueryService.getAttemptViolationLogs(attemptId, currentTeacher);
             for (ViolationLogResponse logItem : liveLogs) {
                 if (logItem.getViolationType() != null) {
                     breakdown.put(logItem.getViolationType(), breakdown.getOrDefault(logItem.getViolationType(), 0L) + 1L);
                 }
             }
-            recentResponses = liveLogs.stream()
-                    .limit(10)
-                    .collect(Collectors.toList());
+            int logSize = liveLogs.size();
+            int fromIndex = Math.max(0, logSize - 10);
+            List<ViolationLogResponse> tailReversed = new ArrayList<>(liveLogs.subList(fromIndex, logSize));
+            Collections.reverse(tailReversed);
+            recentResponses = tailReversed;
         } else {
             // Finalized attempt: retrieve persisted violation entities from PostgreSQL
             List<Object[]> groupedCounts = violationLogRepository.countByViolationTypeGrouped(attemptId);
@@ -418,6 +573,27 @@ public class ProctoringServiceImpl implements ProctoringService {
                     .collect(Collectors.toList());
         }
 
+        LocalDateTime lastHeartbeat = null;
+        if (isOnline) {
+            java.util.Optional<Long> hbEpochMs = redisProctoringService != null
+                    ? redisProctoringService.getLastHeartbeatEpochMs(attemptId)
+                    : java.util.Optional.empty();
+            if (hbEpochMs.isEmpty()) {
+                String hbVal = stringRedisTemplate.opsForValue().get(String.format(KEY_HEARTBEAT, attemptId));
+                if (hbVal != null && !hbVal.isBlank()) {
+                    try {
+                        hbEpochMs = java.util.Optional.of(Long.parseLong(hbVal.trim()));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            if (hbEpochMs.isPresent()) {
+                lastHeartbeat = java.time.Instant.ofEpochMilli(hbEpochMs.get())
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .toLocalDateTime();
+            }
+        }
+
         return AttemptRealtimeStatusResponse.builder()
                 .attemptId(attemptId)
                 .examId(attempt.getExam().getId())
@@ -427,7 +603,7 @@ public class ProctoringServiceImpl implements ProctoringService {
                 .violationCount(violationCount)
                 .isDisqualified(attempt.getStatus() == AttemptStatus.DISQUALIFIED)
                 .isOnline(isOnline)
-                .lastHeartbeat(isOnline ? LocalDateTime.now() : null)
+                .lastHeartbeat(lastHeartbeat)
                 .violationBreakdown(breakdown)
                 .recentViolations(recentResponses)
                 .build();
@@ -446,6 +622,7 @@ public class ProctoringServiceImpl implements ProctoringService {
             throw new AppException("Exam attempt is already disqualified", HttpStatus.BAD_REQUEST);
         }
 
+        AttemptStatus previousStatus = attempt.getStatus();
         attempt.setStatus(AttemptStatus.DISQUALIFIED);
 
         String desc = "[TEACHER DISQUALIFICATION] " + (reason != null && !reason.isBlank()
@@ -460,6 +637,9 @@ public class ProctoringServiceImpl implements ProctoringService {
         violationLogRepository.save(disqualificationLog);
 
         examAttemptRepository.save(attempt);
+        if (attempt.getUser() != null) {
+            evictStudentDashboardCache(attempt.getUser().getId());
+        }
 
         // Synchronize disqualification flag to Redis in RAM
         String statusKey = String.format(KEY_ATTEMPT_STATUS, attemptId);
@@ -497,22 +677,35 @@ public class ProctoringServiceImpl implements ProctoringService {
 
         broadcastToTeacher(attempt.getExam().getId(), teacherEvent);
 
-        // Package and dispatch submission message to RabbitMQ to finalize candidate's answers and violation logs
-        try {
-            Map<UUID, SaveAnswerRequest> draftAnswers = redisExamSessionService.getDraftAnswers(attemptId);
-            SubmissionMessage message = SubmissionMessage.builder()
-                    .attemptId(attemptId)
-                    .examId(attempt.getExam().getId())
-                    .examTitle(attempt.getExam().getTitle())
-                    .userId(attempt.getUser() != null ? attempt.getUser().getId() : null)
-                    .guestIdentifier(attempt.getGuestIdentifier())
-                    .submitTime(LocalDateTime.now())
-                    .answers(draftAnswers)
-                    .build();
+        // Package and dispatch submission message to RabbitMQ only if the attempt was still IN_PROGRESS
+        // (never overwrite already-SUBMITTED answers with empty Redis drafts)
+        if (previousStatus == AttemptStatus.IN_PROGRESS) {
+            boolean lockAcquired = redisExamSessionService.acquireSubmissionLock(attemptId, 300L);
+            if (!lockAcquired) {
+                log.info("Submission lock already active for attemptId: {}; skipping duplicate RabbitMQ publish on manual disqualify.", attemptId);
+                return;
+            }
+            try {
+                Map<UUID, SaveAnswerRequest> draftAnswers = redisExamSessionService.getDraftAnswers(attemptId);
+                boolean showResults = attempt.getExam() == null
+                        || !Boolean.FALSE.equals(attempt.getExam().getShowResultsToStudents());
+                SubmissionMessage message = SubmissionMessage.builder()
+                        .attemptId(attemptId)
+                        .examId(attempt.getExam().getId())
+                        .examTitle(attempt.getExam().getTitle())
+                        .userId(attempt.getUser() != null ? attempt.getUser().getId() : null)
+                        .guestIdentifier(attempt.getGuestIdentifier())
+                        .candidateName(resolveCandidateName(attempt))
+                        .showResultsToStudents(showResults)
+                        .submitTime(LocalDateTime.now())
+                        .answers(draftAnswers)
+                        .build();
 
-            examSubmissionProducer.sendSubmissionMessage(message);
-        } catch (Exception ex) {
-            log.error("Failed to enqueue submission message on teacher disqualification for attemptId: {}", attemptId, ex);
+                examSubmissionProducer.sendSubmissionMessage(message);
+            } catch (Exception ex) {
+                redisExamSessionService.releaseSubmissionLock(attemptId);
+                log.error("Failed to enqueue submission message on teacher disqualification for attemptId: {}", attemptId, ex);
+            }
         }
     }
 
@@ -536,7 +729,8 @@ public class ProctoringServiceImpl implements ProctoringService {
         if (val != null) {
             try {
                 return Integer.parseInt(val);
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {
+            }
         }
         return examAttemptRepository.findById(attemptId)
                 .map(ExamAttempt::getViolationCount)
@@ -549,7 +743,8 @@ public class ProctoringServiceImpl implements ProctoringService {
         if (val != null) {
             try {
                 return Integer.parseInt(val);
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {
+            }
         }
         return attempt.getViolationCount() != null ? attempt.getViolationCount() : 0;
     }
@@ -561,22 +756,24 @@ public class ProctoringServiceImpl implements ProctoringService {
                 quickNotifyDispatcher.dispatchViolationAlert(
                         attempt.getId(),
                         attempt.getExam().getId(),
-                        alertMessage
-                );
+                        alertMessage);
             } catch (Exception ex) {
                 log.warn("Failed to dispatch alert to QuickNotify for attempt: {}", attempt.getId(), ex);
             }
         }
 
         // 2. Dispatch to STOMP (Standby / Fallback)
+        broadcastToCandidateStompOnly(attempt, alertMessage);
+    }
+
+    private void broadcastToCandidateStompOnly(ExamAttempt attempt, ViolationAlertMessage alertMessage) {
         try {
             messagingTemplate.convertAndSend("/topic/attempts/" + attempt.getId() + "/proctoring", alertMessage);
-            if (attempt.getUser() != null) {
+            if (attempt.getUser() != null && attempt.getUser().getUsername() != null) {
                 messagingTemplate.convertAndSendToUser(
-                        attempt.getUser().getId().toString(),
+                        attempt.getUser().getUsername(),
                         "/queue/proctoring/alert",
-                        alertMessage
-                );
+                        alertMessage);
             }
         } catch (Exception ex) {
             log.error("Failed to dispatch WebSocket alert to candidate attempt: {}", attempt.getId(), ex);
@@ -607,8 +804,7 @@ public class ProctoringServiceImpl implements ProctoringService {
                 "realtimeWsUrl", wsUrl,
                 "token", token,
                 "wsUrl", wsUrl,
-                "topic", "exam_monitor_" + examId
-        );
+                "topic", "exam_monitor_" + examId);
     }
 
     private void verifyExamOwnership(Exam exam, User currentTeacher) {

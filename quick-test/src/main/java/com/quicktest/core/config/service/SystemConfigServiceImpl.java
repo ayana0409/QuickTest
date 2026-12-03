@@ -44,7 +44,9 @@ public class SystemConfigServiceImpl implements SystemConfigService {
             SystemConfigValueType valueType,
             SystemConfigCategory category,
             String label,
-            String description) {
+            String description,
+            Integer minValue,
+            Integer maxValue) {
     }
 
     private static final Map<String, ConfigMetadata> KNOWN_CONFIGS = new LinkedHashMap<>();
@@ -53,47 +55,47 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         registerConfig("app.rate-limit.enabled", "false",
                 SystemConfigValueType.BOOLEAN, SystemConfigCategory.RATE_LIMIT,
                 "Giới hạn lượt gửi yêu cầu",
-                "Bảo vệ hệ thống khỏi tình trạng quá tải hoặc spam yêu cầu dồn dập.");
+                "Bảo vệ hệ thống khỏi tình trạng quá tải hoặc spam yêu cầu dồn dập.", null, null);
 
         registerConfig("app.rate-limit.global.enabled", "true",
                 SystemConfigValueType.BOOLEAN, SystemConfigCategory.RATE_LIMIT,
                 "Áp dụng giới hạn chung",
-                "Tự động áp dụng giới hạn chung cho người dùng khi truy cập trang web.");
+                "Tự động áp dụng giới hạn chung cho người dùng khi truy cập trang web.", null, null);
 
         registerConfig("app.rate-limit.global.limit", "120",
                 SystemConfigValueType.INTEGER, SystemConfigCategory.RATE_LIMIT,
                 "Số yêu cầu tối đa mỗi phút",
-                "Số lượt yêu cầu tối đa một người dùng có thể gửi trong 1 phút (mặc định 120 lượt).");
+                "Số lượt yêu cầu tối đa một người dùng có thể gửi trong 1 phút (mặc định 120 lượt).", 1, 100000);
 
         registerConfig("app.rate-limit.global.period-seconds", "60",
                 SystemConfigValueType.INTEGER, SystemConfigCategory.RATE_LIMIT,
                 "Chu kỳ làm mới lượt (giây)",
-                "Thời gian chờ (giây) để làm mới lại số lượt yêu cầu được phép gửi.");
+                "Thời gian chờ (giây) để làm mới lại số lượt yêu cầu được phép gửi.", 1, 86400);
 
         registerConfig("gemini.batch-size", "5",
                 SystemConfigValueType.INTEGER, SystemConfigCategory.GEMINI_AI,
                 "Số bài AI chấm cùng lúc",
-                "Gom nhóm các bài thi tự luận để AI chấm điểm trong một lượt, giúp xử lý nhanh và tiết kiệm.");
+                "Gom nhóm các bài thi tự luận để AI chấm điểm trong một lượt, giúp xử lý nhanh và tiết kiệm.", 1, 50);
 
         registerConfig("gemini.moderation-batch-size", "30",
                 SystemConfigValueType.INTEGER, SystemConfigCategory.GEMINI_AI,
                 "Số câu hỏi duyệt cùng lúc",
-                "Số lượng câu hỏi được AI kiểm tra nội dung an toàn trong mỗi đợt quét tự động.");
+                "Số lượng câu hỏi được AI kiểm tra nội dung an toàn trong mỗi đợt quét tự động.", 1, 100);
 
         registerConfig("gemini.timeout-seconds", "60",
                 SystemConfigValueType.INTEGER, SystemConfigCategory.GEMINI_AI,
                 "Thời gian chờ phản hồi AI (giây)",
-                "Số giây tối đa hệ thống chờ AI trả lời trước khi thử lại.");
+                "Số giây tối đa hệ thống chờ AI trả lời trước khi thử lại.", 5, 300);
 
         registerConfig("gemini.max-concurrent-tasks-per-user", "1",
                 SystemConfigValueType.INTEGER, SystemConfigCategory.GEMINI_AI,
                 "Số tác vụ AI tối đa mỗi tài khoản",
-                "Số lượng hàng đợi xử lý ngầm (chấm điểm hoặc tạo đề AI) tối đa mà mỗi tài khoản được phép chạy cùng lúc.");
+                "Số lượng hàng đợi xử lý ngầm (chấm điểm hoặc tạo đề AI) tối đa mà mỗi tài khoản được phép chạy cùng lúc.", 1, 20);
     }
 
     private static void registerConfig(String key, String fallbackDefault, SystemConfigValueType valueType,
-            SystemConfigCategory category, String label, String description) {
-        KNOWN_CONFIGS.put(key, new ConfigMetadata(key, fallbackDefault, valueType, category, label, description));
+            SystemConfigCategory category, String label, String description, Integer minValue, Integer maxValue) {
+        KNOWN_CONFIGS.put(key, new ConfigMetadata(key, fallbackDefault, valueType, category, label, description, minValue, maxValue));
     }
 
     @Override
@@ -296,27 +298,54 @@ public class SystemConfigServiceImpl implements SystemConfigService {
     @Override
     @Transactional
     public SystemConfigDto updateConfig(String key, String newValue, String updatedBy) {
-        String cleanValue = newValue != null ? newValue.trim() : "";
-        ConfigMetadata meta = KNOWN_CONFIGS.get(key);
-        String envDefault = meta != null
-                ? environment.getProperty(key, meta.fallbackDefault())
-                : environment.getProperty(key, "");
+        String cleanKey = key != null ? key.trim() : "";
+        ConfigMetadata meta = KNOWN_CONFIGS.get(cleanKey);
+        if (meta == null) {
+            throw new com.quicktest.core.exception.AppException(
+                    "Unknown system configuration key: " + cleanKey,
+                    org.springframework.http.HttpStatus.BAD_REQUEST);
+        }
 
-        SystemConfig entity = systemConfigRepository.findByConfigKey(key)
+        String cleanValue = newValue != null ? newValue.trim() : "";
+        if (meta.valueType() == SystemConfigValueType.BOOLEAN) {
+            if (!"true".equalsIgnoreCase(cleanValue) && !"false".equalsIgnoreCase(cleanValue)) {
+                throw new com.quicktest.core.exception.AppException(
+                        "Configuration '" + cleanKey + "' must be a valid boolean (true or false)",
+                        org.springframework.http.HttpStatus.BAD_REQUEST);
+            }
+            cleanValue = cleanValue.toLowerCase(java.util.Locale.ROOT);
+        } else if (meta.valueType() == SystemConfigValueType.INTEGER) {
+            int parsed;
+            try {
+                parsed = Integer.parseInt(cleanValue);
+            } catch (NumberFormatException ex) {
+                throw new com.quicktest.core.exception.AppException(
+                        "Configuration '" + cleanKey + "' must be a valid integer",
+                        org.springframework.http.HttpStatus.BAD_REQUEST);
+            }
+            if (meta.minValue() != null && parsed < meta.minValue()) {
+                throw new com.quicktest.core.exception.AppException(
+                        "Configuration '" + cleanKey + "' must be >= " + meta.minValue(),
+                        org.springframework.http.HttpStatus.BAD_REQUEST);
+            }
+            if (meta.maxValue() != null && parsed > meta.maxValue()) {
+                throw new com.quicktest.core.exception.AppException(
+                        "Configuration '" + cleanKey + "' must be <= " + meta.maxValue(),
+                        org.springframework.http.HttpStatus.BAD_REQUEST);
+            }
+            cleanValue = String.valueOf(parsed);
+        }
+
+        String envDefault = environment.getProperty(cleanKey, meta.fallbackDefault());
+
+        SystemConfig entity = systemConfigRepository.findByConfigKey(cleanKey)
                 .orElseGet(() -> {
                     SystemConfig newEntity = new SystemConfig();
-                    newEntity.setConfigKey(key);
-                    if (meta != null) {
-                        newEntity.setValueType(meta.valueType());
-                        newEntity.setCategory(meta.category());
-                        newEntity.setLabel(meta.label());
-                        newEntity.setDescription(meta.description());
-                    } else {
-                        newEntity.setValueType(SystemConfigValueType.STRING);
-                        newEntity.setCategory(SystemConfigCategory.SYSTEM_GENERAL);
-                        newEntity.setLabel(key);
-                        newEntity.setDescription("Dynamic system configuration parameter");
-                    }
+                    newEntity.setConfigKey(cleanKey);
+                    newEntity.setValueType(meta.valueType());
+                    newEntity.setCategory(meta.category());
+                    newEntity.setLabel(meta.label());
+                    newEntity.setDescription(meta.description());
                     return newEntity;
                 });
 
@@ -325,10 +354,10 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SystemConfig saved = systemConfigRepository.save(entity);
 
         // Update Redis Cache immediately
-        String redisKey = REDIS_KEY_PREFIX + key;
+        String redisKey = REDIS_KEY_PREFIX + cleanKey;
         populateRedisCache(redisKey, cleanValue);
 
-        log.info("[SystemConfig] Updated key '{}' to '{}' by user '{}'", key, cleanValue, updatedBy);
+        log.info("[SystemConfig] Updated key '{}' to '{}' by user '{}'", cleanKey, cleanValue, updatedBy);
 
         return SystemConfigDto.builder()
                 .key(saved.getConfigKey())

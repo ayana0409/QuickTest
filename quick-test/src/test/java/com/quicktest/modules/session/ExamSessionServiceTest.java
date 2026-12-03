@@ -118,6 +118,7 @@ class ExamSessionServiceTest {
                                 .build();
 
                 publishedExam.setShowResultsToStudents(true);
+                lenient().when(redisExamSessionService.acquireStartExamLock(any(), anyString(), anyLong())).thenReturn(true);
                 lenient().when(redisProctoringService.validateActiveSessionToken(any(), any())).thenReturn(true);
                 lenient().doAnswer(invocation -> {
                         ExamAttempt a = invocation.getArgument(0);
@@ -287,10 +288,10 @@ class ExamSessionServiceTest {
                 when(examRepository.findByAccessCode("MATH101")).thenReturn(Optional.of(publishedExam));
                 when(questionRepository.findByExamIdWithOptions(publishedExam.getId()))
                                 .thenReturn(List.of(singleChoiceQ, multiChoiceQ, numericQ, essayQ));
-                when(examAttemptRepository.findFirstByExamIdAndGuestIdentifierAndStatus(eq(publishedExam.getId()),
-                                eq("GUEST-123456"), eq(AttemptStatus.IN_PROGRESS)))
+                when(examAttemptRepository.findFirstByExamIdAndGuestIdentifierIgnoreCaseAndStatus(eq(publishedExam.getId()),
+                                eq("guest-123456"), eq(AttemptStatus.IN_PROGRESS)))
                                 .thenReturn(Optional.empty());
-                when(examAttemptRepository.countByGuestIdentifierAndExamId("GUEST-123456", publishedExam.getId()))
+                when(examAttemptRepository.countByGuestIdentifierIgnoreCaseAndExamId("guest-123456", publishedExam.getId()))
                                 .thenReturn(0L);
                 when(examAttemptRepository.save(any(ExamAttempt.class))).thenAnswer(invocation -> {
                         ExamAttempt attempt = invocation.getArgument(0);
@@ -697,7 +698,7 @@ class ExamSessionServiceTest {
                                 .status(AttemptStatus.IN_PROGRESS)
                                 .build();
 
-                when(examAttemptRepository.findByExamIdAndStatus(examId, AttemptStatus.IN_PROGRESS))
+                when(examAttemptRepository.findByExamIdAndStatusWithExamAndUser(examId, AttemptStatus.IN_PROGRESS))
                                 .thenReturn(List.of(activeAttempt));
                 when(redisExamSessionService.acquireSubmissionLock(attemptId, 300L)).thenReturn(true);
                 when(redisExamSessionService.getDraftAnswers(attemptId)).thenReturn(Collections.emptyMap());

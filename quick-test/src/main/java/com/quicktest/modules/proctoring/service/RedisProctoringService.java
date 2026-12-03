@@ -32,7 +32,8 @@ public class RedisProctoringService {
     public static final String KEY_VIOLATION_LOGS = "quicktest:attempt:%s:violation_logs";
     public static final String KEY_ATTEMPT_STATUS = "quicktest:attempt:%s:status";
     public static final String KEY_SESSION_LOCK = "quicktest:attempt:%s:session_lock";
-    public static final String KEY_VIOLATION_DEDUP = "quicktest:attempt:%s:violation_dedup";
+    public static final String KEY_VIOLATION_DEDUP = "quicktest:attempt:%s:violation_dedup:%s";
+    public static final String KEY_HEARTBEAT = "quicktest:attempt:%s:heartbeat";
 
     private final StringRedisTemplate redisTemplate;
     private final QuickNotifyDispatcherService quickNotifyDispatcher;
@@ -68,7 +69,7 @@ public class RedisProctoringService {
         String countKey = String.format(KEY_VIOLATION_COUNT, attemptId);
         String logsKey = String.format(KEY_VIOLATION_LOGS, attemptId);
         String statusKey = String.format(KEY_ATTEMPT_STATUS, attemptId);
-        String dedupKey = String.format(KEY_VIOLATION_DEDUP, attemptId);
+        String dedupKey = String.format(KEY_VIOLATION_DEDUP, attemptId, report.getViolationType().name());
 
         // 1. Short-circuit if candidate has already been disqualified
         String currentStatus = redisTemplate.opsForValue().get(statusKey);
@@ -92,8 +93,11 @@ public class RedisProctoringService {
                 || report.getViolationType() == ViolationType.MULTIPLE_FACES;
         int dedupSeconds = isCameraViolation ? 15 : 2;
 
-        String recentViolation = redisTemplate.opsForValue().get(dedupKey);
-        if (recentViolation != null) {
+        Boolean acquired = redisTemplate.opsForValue().setIfAbsent(
+                dedupKey,
+                report.getViolationType().name(),
+                Duration.ofSeconds(dedupSeconds));
+        if (!Boolean.TRUE.equals(acquired)) {
             String existingCountStr = redisTemplate.opsForValue().get(countKey);
             int existingCount = 1;
             if (existingCountStr != null) {
@@ -117,7 +121,6 @@ public class RedisProctoringService {
                     .timestamp(LocalDateTime.now())
                     .build();
         }
-        redisTemplate.opsForValue().set(dedupKey, report.getViolationType().name(), Duration.ofSeconds(dedupSeconds));
 
         // 2. Atomically increment violation counter in Redis
         Long countLong = redisTemplate.opsForValue().increment(countKey);
@@ -288,6 +291,22 @@ public class RedisProctoringService {
         } catch (JsonProcessingException e) {
             log.warn("Failed to parse session lock in Redis for attemptId: {}", attemptId, e);
             return true;
+        }
+    }
+
+    /**
+     * Reads the candidate's last heartbeat epoch-millisecond timestamp from Redis.
+     */
+    public java.util.Optional<Long> getLastHeartbeatEpochMs(UUID attemptId) {
+        String key = String.format(KEY_HEARTBEAT, attemptId);
+        String val = redisTemplate.opsForValue().get(key);
+        if (val == null || val.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        try {
+            return java.util.Optional.of(Long.parseLong(val.trim()));
+        } catch (NumberFormatException ex) {
+            return java.util.Optional.empty();
         }
     }
 }

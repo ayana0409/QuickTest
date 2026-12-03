@@ -27,9 +27,29 @@ public class StudentAttemptSummaryDto {
     private Double awardedScore;
     private Double maxScore;
     private Long violationCount;
+    private Boolean showResultsToStudents;
 
     public Double getMaxScore() {
+        if (Boolean.FALSE.equals(showResultsToStudents)) {
+            return null;
+        }
         return (maxScore != null && maxScore > 0) ? maxScore : 10.0;
+    }
+
+    /**
+     * Backward-compatible 9-arg constructor (defaults showResultsToStudents to true).
+     */
+    public StudentAttemptSummaryDto(
+            UUID attemptId,
+            UUID examId,
+            String examTitle,
+            LocalDateTime startTime,
+            LocalDateTime submitTime,
+            AttemptStatus status,
+            Double awardedScore,
+            Double maxScore,
+            Long violationCount) {
+        this(attemptId, examId, examTitle, startTime, submitTime, status, awardedScore, maxScore, violationCount, true);
     }
 
     /**
@@ -44,14 +64,31 @@ public class StudentAttemptSummaryDto {
             AttemptStatus status,
             Double awardedScore,
             Long violationCount) {
+        this(attemptId, examId, examTitle, startTime, submitTime, status, awardedScore, violationCount, true);
+    }
+
+    /**
+     * Constructor for JPQL constructor expressions including showResultsToStudents visibility flag.
+     */
+    public StudentAttemptSummaryDto(
+            UUID attemptId,
+            UUID examId,
+            String examTitle,
+            LocalDateTime startTime,
+            LocalDateTime submitTime,
+            AttemptStatus status,
+            Double awardedScore,
+            Long violationCount,
+            Boolean showResultsToStudents) {
         this.attemptId = attemptId;
         this.examId = examId;
         this.examTitle = examTitle;
         this.startTime = startTime;
         this.submitTime = submitTime;
         this.status = status;
-        this.awardedScore = awardedScore;
-        this.maxScore = 10.0;
+        this.showResultsToStudents = showResultsToStudents;
+        this.awardedScore = Boolean.FALSE.equals(showResultsToStudents) ? null : awardedScore;
+        this.maxScore = Boolean.FALSE.equals(showResultsToStudents) ? null : 10.0;
         this.violationCount = violationCount != null ? violationCount : 0L;
     }
 }

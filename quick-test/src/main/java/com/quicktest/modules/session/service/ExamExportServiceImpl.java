@@ -113,7 +113,10 @@ public class ExamExportServiceImpl implements ExamExportService {
     }
 
     private void verifyExamOwnership(Exam exam, User currentTeacher) {
-        if (exam.getCreatedBy() == null || currentTeacher == null
+        if (currentTeacher != null && currentTeacher.getRole() == com.quicktest.modules.iam.entity.Role.ADMIN) {
+            return;
+        }
+        if (exam == null || exam.getCreatedBy() == null || currentTeacher == null
                 || !exam.getCreatedBy().getId().equals(currentTeacher.getId())) {
             throw new AccessDeniedException("You are not authorized to export data for this exam");
         }

@@ -7,10 +7,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.UUID;
 
 /**
- * Shared utility methods for safely extracting typed values from JPA native query Object[] projections
+ * Shared utility methods for safely extracting typed values from JPA native
+ * query Object[] projections
  * across database drivers and Hibernate 6 row-wrapping behavior.
  */
 public final class NativeQueryResultUtils {
@@ -19,7 +21,8 @@ public final class NativeQueryResultUtils {
     }
 
     /**
-     * Unwrap single-row native aggregate projections when Hibernate wraps columns inside Object[]{Object[]}.
+     * Unwrap single-row native aggregate projections when Hibernate wraps columns
+     * inside Object[]{Object[]}.
      */
     public static Object[] unwrapSingleRow(Object[] raw) {
         if (raw == null || raw.length == 0) {
@@ -32,33 +35,69 @@ public final class NativeQueryResultUtils {
     }
 
     /**
-     * Extract a long value from a row column, defaulting to 0 when null or out of bounds.
+     * Extract a long value from a row column, defaulting to 0 when null, out of
+     * bounds, or non-numeric.
      */
     public static long toLong(Object[] row, int index) {
         if (row == null || index < 0 || index >= row.length || row[index] == null) {
             return 0L;
         }
-        return ((Number) row[index]).longValue();
+        Object val = row[index];
+        if (val instanceof Number num) {
+            return num.longValue();
+        }
+        if (val instanceof String str) {
+            try {
+                return Long.parseLong(str.trim());
+            } catch (NumberFormatException ignored) {
+                return 0L;
+            }
+        }
+        return 0L;
     }
 
     /**
-     * Extract an integer value from a row column, defaulting to 0 when null or out of bounds.
+     * Extract an integer value from a row column, defaulting to 0 when null, out of
+     * bounds, or non-numeric.
      */
     public static int toInt(Object[] row, int index) {
         if (row == null || index < 0 || index >= row.length || row[index] == null) {
             return 0;
         }
-        return ((Number) row[index]).intValue();
+        Object val = row[index];
+        if (val instanceof Number num) {
+            return num.intValue();
+        }
+        if (val instanceof String str) {
+            try {
+                return Integer.parseInt(str.trim());
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
     }
 
     /**
-     * Extract a double value from a row column, defaulting to 0.0 when null or out of bounds.
+     * Extract a double value from a row column, defaulting to 0.0 when null, out of
+     * bounds, or non-numeric.
      */
     public static double toDouble(Object[] row, int index) {
         if (row == null || index < 0 || index >= row.length || row[index] == null) {
             return 0.0;
         }
-        return ((Number) row[index]).doubleValue();
+        Object val = row[index];
+        if (val instanceof Number num) {
+            return num.doubleValue();
+        }
+        if (val instanceof String str) {
+            try {
+                return Double.parseDouble(str.trim());
+            } catch (NumberFormatException ignored) {
+                return 0.0;
+            }
+        }
+        return 0.0;
     }
 
     /**
@@ -81,11 +120,20 @@ public final class NativeQueryResultUtils {
         if (value instanceof LocalDate localDate) {
             return localDate;
         }
+        if (value instanceof LocalDateTime ldt) {
+            return ldt.toLocalDate();
+        }
         if (value instanceof java.sql.Date sqlDate) {
             return sqlDate.toLocalDate();
         }
         if (value instanceof Timestamp ts) {
             return ts.toLocalDateTime().toLocalDate();
+        }
+        if (value instanceof OffsetDateTime odt) {
+            return odt.atZoneSameInstant(ZoneId.systemDefault()).toLocalDate();
+        }
+        if (value instanceof Instant instant) {
+            return LocalDateTime.ofInstant(instant, ZoneId.systemDefault()).toLocalDate();
         }
         String text = value.toString();
         return text.length() >= 10 ? LocalDate.parse(text.substring(0, 10)) : null;
@@ -110,8 +158,16 @@ public final class NativeQueryResultUtils {
         if (value instanceof Instant instant) {
             return LocalDateTime.ofInstant(instant, ZoneId.systemDefault());
         }
-        String normalized = value.toString().replace(' ', 'T');
-        return LocalDateTime.parse(normalized);
+        String normalized = value.toString().trim().replace(' ', 'T');
+        try {
+            return LocalDateTime.parse(normalized);
+        } catch (DateTimeParseException ex) {
+            try {
+                return OffsetDateTime.parse(normalized).atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime();
+            } catch (DateTimeParseException ignored) {
+                return LocalDateTime.ofInstant(Instant.parse(normalized), ZoneId.systemDefault());
+            }
+        }
     }
 
     /**
@@ -131,4 +187,3 @@ public final class NativeQueryResultUtils {
         return UUID.fromString(value.toString());
     }
 }
-

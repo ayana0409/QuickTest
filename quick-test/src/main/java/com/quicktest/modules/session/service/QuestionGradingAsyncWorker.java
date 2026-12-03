@@ -1,11 +1,13 @@
 package com.quicktest.modules.session.service;
 
+import com.quicktest.config.CacheEvictionService;
 import com.quicktest.core.exception.GeminiAllSlotsExhaustedException;
 import com.quicktest.core.service.AiMetricsRedisService;
 import com.quicktest.core.service.GeminiGradingService;
 import com.quicktest.core.service.GeminiRotationService;
 import com.quicktest.core.service.UserAiTaskConcurrencyLimiter;
 import com.quicktest.core.util.GeminiTokenEstimator;
+import com.quicktest.modules.assessment.ai.service.TeacherAiTaskService;
 import com.quicktest.modules.assessment.entity.Question;
 import com.quicktest.modules.assessment.repository.QuestionRepository;
 import com.quicktest.modules.session.dto.AiBatchGradingResultDto;
@@ -19,6 +21,8 @@ import com.quicktest.modules.session.entity.GradingStatus;
 import com.quicktest.modules.session.repository.CandidateAnswerRepository;
 import com.quicktest.modules.session.repository.ExamAttemptRepository;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
@@ -53,7 +57,7 @@ public class QuestionGradingAsyncWorker {
     private final AiMetricsRedisService aiMetricsRedisService;
     private final TransactionTemplate transactionTemplate;
     private final StringRedisTemplate stringRedisTemplate;
-    private final com.quicktest.modules.assessment.ai.service.TeacherAiTaskService teacherAiTaskService;
+    private final TeacherAiTaskService teacherAiTaskService;
     private final UserAiTaskConcurrencyLimiter concurrencyLimiter;
 
     public QuestionGradingAsyncWorker(
@@ -66,7 +70,7 @@ public class QuestionGradingAsyncWorker {
             AiMetricsRedisService aiMetricsRedisService,
             PlatformTransactionManager transactionManager,
             StringRedisTemplate stringRedisTemplate,
-            com.quicktest.modules.assessment.ai.service.TeacherAiTaskService teacherAiTaskService,
+            TeacherAiTaskService teacherAiTaskService,
             UserAiTaskConcurrencyLimiter concurrencyLimiter) {
         this.questionRepository = questionRepository;
         this.candidateAnswerRepository = candidateAnswerRepository;
@@ -91,6 +95,9 @@ public class QuestionGradingAsyncWorker {
         executeAiGradingAsync(jobId, examId, null, questionToAnswerIdsMap, batchSize);
     }
 
+    @Autowired(required = false)
+    private CacheEvictionService cacheEvictionService;
+
     /**
      * Executes AI evaluation for questions and candidate answers sequentially in the background.
      * Releases both exam-level lock and user-level lock upon completion or error.
@@ -105,27 +112,40 @@ public class QuestionGradingAsyncWorker {
         int totalAnswers = questionToAnswerIdsMap.values().stream().mapToInt(List::size).sum();
 
         try {
-
             Set<UUID> affectedAttemptIds = new HashSet<>();
             int processedAnswersTotal = 0;
-            for (Map.Entry<UUID, List<UUID>> entry : questionToAnswerIdsMap.entrySet()) {
+            boolean cancelled = false;
+            boolean abortedByError = false;
+
+            outerLoop: for (Map.Entry<UUID, List<UUID>> entry : questionToAnswerIdsMap.entrySet()) {
+                if (teacherAiTaskService != null && teacherAiTaskService.isTaskCancelled(jobId)) {
+                    cancelled = true;
+                    break;
+                }
+
                 UUID questionId = entry.getKey();
                 List<UUID> answerIds = entry.getValue();
 
                 Question question = questionRepository.findByIdWithOptionsAndExam(questionId).orElse(null);
-                if (question == null) continue;
+                if (question == null)
+                    continue;
 
                 // Fetch all candidate answers for this question
                 List<CandidateAnswer> allAnswers = candidateAnswerRepository.findAllById(answerIds);
-                if (allAnswers.isEmpty()) continue;
+                if (allAnswers.isEmpty())
+                    continue;
 
                 int cursor = 0;
                 while (cursor < allAnswers.size()) {
+                    if (teacherAiTaskService != null && teacherAiTaskService.isTaskCancelled(jobId)) {
+                        cancelled = true;
+                        break outerLoop;
+                    }
+
                     // Dynamic Token-Aware Batch Packing: evaluate active slot budget and pack submissions greedily
                     int tokenBudget = geminiRotationService.getOptimalBatchTokenBudget();
                     int maxCandidatesAllowed = geminiRotationService.getMaxBatchCandidateCount();
-                    // If explicit custom batchSize was passed and it is not the legacy 5, respect it up to maxCandidatesAllowed; otherwise pack dynamically up to 25
-                    int maxBatchLimit = (batchSize > 0 && batchSize != 5) ? Math.min(batchSize, maxCandidatesAllowed) : maxCandidatesAllowed;
+                    int maxBatchLimit = (batchSize > 0) ? Math.min(batchSize, maxCandidatesAllowed) : maxCandidatesAllowed;
 
                     int basePromptTokens = GeminiTokenEstimator.estimateQuestionBaseTokens(question);
                     List<CandidateAnswer> batchAnswers = new ArrayList<>();
@@ -169,23 +189,31 @@ public class QuestionGradingAsyncWorker {
                                 questionId, ex.getMessage());
                         try {
                             Thread.sleep(62_000);
+                            if (teacherAiTaskService != null && teacherAiTaskService.isTaskCancelled(jobId)) {
+                                cancelled = true;
+                                break outerLoop;
+                            }
                             // Retry this batch once after cooldown
                             resultDto = geminiGradingService.gradeBatch(question, batchAnswers);
                         } catch (InterruptedException ie) {
                             Thread.currentThread().interrupt();
                             log.warn("[BACKGROUND WORKER] Sleep interrupted during rate limit cooldown for question ID {}. Stopping worker.", questionId);
-                            break;
+                            abortedByError = true;
+                            break outerLoop;
                         } catch (Exception retryEx) {
-                            log.error("[BACKGROUND WORKER] Retry after 62s cooldown also failed for question ID {}: {}. Retaining remaining answers as PENDING_MANUAL.",
+                            log.error(
+                                    "[BACKGROUND WORKER] Retry after 62s cooldown also failed for question ID {}: {}. Retaining remaining answers as PENDING_MANUAL.",
                                     questionId, retryEx.getMessage(), retryEx);
-                            break;
+                            abortedByError = true;
+                            break outerLoop;
                         }
 
                     } catch (Exception e) {
-                        log.error("[BACKGROUND WORKER] AI grading stopped due to Google Gemini service error for question ID {}: {}. Retaining remaining answers as PENDING_MANUAL.",
+                        log.error(
+                                "[BACKGROUND WORKER] AI grading stopped due to Google Gemini service error for question ID {}: {}. Retaining remaining answers as PENDING_MANUAL.",
                                 questionId, e.getMessage(), e);
-                        // Stop on unrecoverable error
-                        break;
+                        abortedByError = true;
+                        break outerLoop;
                     }
 
                     // If evaluations received, persist and commit this batch to DB immediately!
@@ -225,10 +253,17 @@ public class QuestionGradingAsyncWorker {
                     int finalizedCount = finalizeAffectedAttempts(affectedAttemptIds);
                     log.info("[BACKGROUND WORKER] Completed async AI grading. Finalized {} exam attempt(s).", finalizedCount);
                 });
+                evictDashboardCachesAfterGrading(teacherId, affectedAttemptIds);
             }
 
-            // Mark task completed in TeacherAiTaskService
-            teacherAiTaskService.completeGradingTask(jobId);
+            if (cancelled) {
+                log.info("[BACKGROUND WORKER] AI grading job [{}] stopped early due to teacher cancellation.", jobId);
+            } else if (abortedByError) {
+                teacherAiTaskService.failTask(jobId, "AI grading stopped prematurely due to Gemini service error or exhaustion.");
+            } else {
+                // Mark task completed in TeacherAiTaskService
+                teacherAiTaskService.completeGradingTask(jobId);
+            }
 
         } catch (Exception e) {
             log.error("[BACKGROUND WORKER] Fatal error in async AI grading job {}: {}", jobId, e.getMessage(), e);
@@ -250,8 +285,8 @@ public class QuestionGradingAsyncWorker {
      * Maps evaluation scores and feedback from Gemini to candidate answers and saves updates.
      */
     private void processBatchResults(AiBatchGradingResultDto resultDto,
-                                    List<CandidateAnswer> batchAnswers,
-                                    Set<UUID> affectedAttemptIds) {
+            List<CandidateAnswer> batchAnswers,
+            Set<UUID> affectedAttemptIds) {
         Map<String, AiSingleGradeDto> resultMap = new HashMap<>();
         if (resultDto.getResults() != null) {
             for (AiSingleGradeDto item : resultDto.getResults()) {
@@ -289,8 +324,15 @@ public class QuestionGradingAsyncWorker {
         int finalizedCount = 0;
 
         for (UUID attemptId : attemptIds) {
-            ExamAttempt attempt = examAttemptRepository.findById(attemptId).orElse(null);
-            if (attempt == null) continue;
+            ExamAttempt attempt = examAttemptRepository.findByIdWithExamAndUser(attemptId).orElse(null);
+            if (attempt == null)
+                continue;
+
+            // Preserve DISQUALIFIED status and score; never restore a disqualified attempt to SUBMITTED
+            if (attempt.getStatus() == AttemptStatus.DISQUALIFIED) {
+                log.info("Skipping finalization for disqualified attempt ID {}", attemptId);
+                continue;
+            }
 
             long remainingPending = candidateAnswerRepository.countByExamAttemptIdAndGradingStatus(
                     attemptId, GradingStatus.PENDING_MANUAL);
@@ -308,17 +350,41 @@ public class QuestionGradingAsyncWorker {
 
             examAttemptRepository.save(attempt);
 
-            // Update Redis cache for real-time student result view
+            // Update Redis cache for real-time student result view, respecting showResultsToStudents
             try {
+                boolean showResults = attempt.getExam() == null
+                        || !Boolean.FALSE.equals(attempt.getExam().getShowResultsToStudents());
+                Double rawMaxScore = (attempt.getExam() != null && questionRepository != null)
+                        ? questionRepository.sumPointsByExamId(attempt.getExam().getId())
+                        : null;
+                double resolvedMaxScore = (rawMaxScore != null && rawMaxScore > 0.0) ? rawMaxScore : 10.0;
+                boolean isGuest = attempt.getUser() == null;
+                String candidateName = !isGuest
+                        ? attempt.getUser().getFullName()
+                        : (attempt.getGuestName() != null && !attempt.getGuestName().isBlank()
+                                ? attempt.getGuestName().trim()
+                                : "Guest Candidate");
+
+                String message;
+                if (!showResults) {
+                    message = "Bài thi đã được nộp thành công. Điểm số được ẩn theo cấu hình của giáo viên.";
+                } else {
+                    message = remainingPending == 0
+                            ? "Bài thi đã được nộp và hoàn tất chấm điểm tự động."
+                            : "Bài thi đã nộp thành công và đang chờ giáo viên chấm phần tự luận.";
+                }
+
                 SubmitResultResponse cachedResult = SubmitResultResponse.builder()
                         .attemptId(attempt.getId())
-                        .examTitle(attempt.getExam().getTitle())
+                        .examTitle(attempt.getExam() != null ? attempt.getExam().getTitle() : null)
                         .status(attempt.getStatus())
-                        .totalScore(attempt.getTotalScore())
+                        .totalScore(showResults ? attempt.getTotalScore() : null)
+                        .maxScore(showResults ? resolvedMaxScore : null)
+                        .showResultsToStudents(showResults)
+                        .isGuest(isGuest)
+                        .candidateName(candidateName)
                         .submitTime(attempt.getSubmitTime())
-                        .message(remainingPending == 0
-                                ? "Bài thi đã được nộp và hoàn tất chấm điểm tự động."
-                                : "Bài thi đã nộp thành công và đang chờ giáo viên chấm phần tự luận.")
+                        .message(message)
                         .build();
                 redisExamSessionService.cacheSubmissionResult(attempt.getId(), cachedResult, 1440L);
                 redisExamSessionService.cacheAttemptMetadata(attempt.getId(), AttemptMetadataDto.builder()
@@ -335,5 +401,22 @@ public class QuestionGradingAsyncWorker {
         }
 
         return finalizedCount;
+    }
+
+    private void evictDashboardCachesAfterGrading(UUID teacherId, Set<UUID> attemptIds) {
+        if (cacheEvictionService == null) {
+            return;
+        }
+        cacheEvictionService.clearGradingStats();
+        cacheEvictionService.evictAdminDashboard();
+        cacheEvictionService.evictTeacherDashboard(teacherId);
+        if (attemptIds != null) {
+            for (UUID attemptId : attemptIds) {
+                examAttemptRepository.findByIdWithExamAndUser(attemptId)
+                        .map(ExamAttempt::getUser)
+                        .map(com.quicktest.modules.iam.entity.User::getId)
+                        .ifPresent(cacheEvictionService::evictStudentDashboard);
+            }
+        }
     }
 }

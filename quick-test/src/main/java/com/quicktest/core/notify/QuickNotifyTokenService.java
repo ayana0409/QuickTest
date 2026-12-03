@@ -30,11 +30,40 @@ public class QuickNotifyTokenService {
     @Value("${quicknotify.ws-url:ws://localhost:8080/ws}")
     private String quickNotifyWsUrl;
 
+    private volatile SecretKey cachedSigningKey;
+
+    @jakarta.annotation.PostConstruct
+    public void initSigningKey() {
+        if (jwtSecret != null && !jwtSecret.isBlank()) {
+            this.cachedSigningKey = buildAndValidateSigningKey(jwtSecret);
+        }
+    }
+
     /**
-     * Resolves raw UTF-8 secret key bytes matching QuickNotify Go Hub's []byte(secretKey) verification.
+     * Resolves and caches raw UTF-8 secret key bytes matching QuickNotify Go Hub's []byte(secretKey) verification.
      */
     private SecretKey getSigningKey() {
-        byte[] keyBytes = jwtSecret.trim().getBytes(StandardCharsets.UTF_8);
+        SecretKey key = this.cachedSigningKey;
+        if (key == null) {
+            synchronized (this) {
+                key = this.cachedSigningKey;
+                if (key == null) {
+                    key = buildAndValidateSigningKey(jwtSecret);
+                    this.cachedSigningKey = key;
+                }
+            }
+        }
+        return key;
+    }
+
+    private SecretKey buildAndValidateSigningKey(String secret) {
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalArgumentException("QuickNotify JWT secret must not be null or blank");
+        }
+        byte[] keyBytes = secret.trim().getBytes(StandardCharsets.UTF_8);
+        if (keyBytes.length < 32) {
+            throw new IllegalArgumentException("QuickNotify JWT secret must be at least 32 UTF-8 bytes for HS256");
+        }
         return Keys.hmacShaKeyFor(keyBytes);
     }
 

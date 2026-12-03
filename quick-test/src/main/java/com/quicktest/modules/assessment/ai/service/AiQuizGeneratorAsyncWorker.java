@@ -62,6 +62,11 @@ public class AiQuizGeneratorAsyncWorker {
         int targetCount = request.getTotalQuestions() != null ? request.getTotalQuestions() : 10;
 
         try {
+            if (teacherAiTaskService.isTaskCancelled(jobId)) {
+                log.info("[AI QUIZ WORKER] Job [{}] was already cancelled before starting.", jobId);
+                return;
+            }
+
             // Update initial status to PROCESSING
             updateJobStatus(jobId, fileName, "PROCESSING", 20,
                     "AI đang phân tích cấu trúc bài học và chuẩn bị soạn câu hỏi...", null, null);
@@ -69,15 +74,24 @@ public class AiQuizGeneratorAsyncWorker {
             teacherAiTaskService.updateTaskProgress(jobId, 20, 0,
                     "AI đang phân tích cấu trúc bài học và chuẩn bị soạn câu hỏi...");
 
-            // Execute adaptive multi-pass AI generation with rotation and progress callbacks
+            // Execute adaptive multi-pass AI generation with rotation, progress callbacks, and cancellation check
             List<AiGeneratedQuestionDto> questions = aiQuizGeneratorService.generateQuestions(
                     documentText,
                     request,
                     (currentCount, message) -> {
+                        if (teacherAiTaskService.isTaskCancelled(jobId)) {
+                            return;
+                        }
                         int pct = Math.min(95, 25 + (int) (((double) currentCount / Math.max(1, targetCount)) * 70));
                         updateJobStatus(jobId, fileName, "PROCESSING", pct, message, null, null);
                         teacherAiTaskService.updateTaskProgress(jobId, pct, currentCount, message);
-                    });
+                    },
+                    () -> teacherAiTaskService.isTaskCancelled(jobId));
+
+            if (teacherAiTaskService.isTaskCancelled(jobId)) {
+                log.info("[AI QUIZ WORKER] Job [{}] cancelled during execution; preserving CANCELLED state.", jobId);
+                return;
+            }
 
             // Save COMPLETED state with questions payload into Redis
             String completionMsg = questions.size() >= targetCount
