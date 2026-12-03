@@ -220,6 +220,11 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
 
     @Override
     public String executeWithRotation(String prompt, double temperature, int maxOutputTokens) {
+        return executeWithRotation(null, prompt, temperature, maxOutputTokens);
+    }
+
+    @Override
+    public String executeWithRotation(String systemInstruction, String userPrompt, double temperature, int maxOutputTokens) {
         if (slots.isEmpty()) {
             initSlots();
         }
@@ -232,7 +237,9 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
 
         int total = slots.size();
         int startIndex = currentSlotIndex.get();
-        int estimatedTokens = (prompt.length() / 4) + maxOutputTokens;
+        int sysLen = systemInstruction != null ? systemInstruction.length() : 0;
+        int promptLen = userPrompt != null ? userPrompt.length() : 0;
+        int estimatedTokens = ((sysLen + promptLen) / 4) + maxOutputTokens;
 
         for (int i = 0; i < total; i++) {
             int idx = (startIndex + i) % total;
@@ -249,7 +256,7 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
             updateSlotUsageInRedis(slot);
 
             try {
-                String responseBody = callGeminiApi(slot, prompt, temperature, maxOutputTokens);
+                String responseBody = callGeminiApi(slot, systemInstruction, userPrompt, temperature, maxOutputTokens);
                 currentSlotIndex.set(idx); // Sticky: stay on successful slot for subsequent calls
 
                 // Record success in Redis
@@ -324,21 +331,30 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
     /**
      * Executes the HTTP POST request to Google Gemini generateContent API for a given slot.
      */
-    private String callGeminiApi(GeminiModelSlot slot, String prompt, double temperature, int maxOutputTokens) {
+    private String callGeminiApi(
+            GeminiModelSlot slot,
+            String systemInstruction,
+            String prompt,
+            double temperature,
+            int maxOutputTokens) {
         String url = String.format("%s/%s:generateContent",
                 poolProperties.getBaseUrl(),
                 slot.getModelName());
 
-        Map<String, Object> requestPayload = Map.of(
-                "contents", List.of(
-                        Map.of("parts", List.of(Map.of("text", prompt)))
-                ),
-                "generationConfig", Map.of(
-                        "responseMimeType", "application/json",
-                        "temperature", temperature,
-                        "maxOutputTokens", maxOutputTokens
-                )
-        );
+        Map<String, Object> requestPayload = new LinkedHashMap<>();
+        if (systemInstruction != null && !systemInstruction.isBlank()) {
+            requestPayload.put("systemInstruction", Map.of(
+                    "parts", List.of(Map.of("text", systemInstruction))
+            ));
+        }
+        requestPayload.put("contents", List.of(
+                Map.of("parts", List.of(Map.of("text", prompt != null ? prompt : "")))
+        ));
+        requestPayload.put("generationConfig", Map.of(
+                "responseMimeType", "application/json",
+                "temperature", temperature,
+                "maxOutputTokens", maxOutputTokens
+        ));
 
         return restClient.post()
                 .uri(url)

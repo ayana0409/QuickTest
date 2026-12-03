@@ -19,6 +19,17 @@ public interface GeminiRotationService {
     String executeWithRotation(String prompt, double temperature, int maxOutputTokens);
 
     /**
+     * Executes content generation against Gemini with dedicated systemInstruction separation
+     * to defend against prompt injection in untrusted user content.
+     */
+    default String executeWithRotation(String systemInstruction, String userPrompt, double temperature, int maxOutputTokens) {
+        String combined = (systemInstruction != null && !systemInstruction.isBlank())
+                ? systemInstruction + "\n\n" + userPrompt
+                : userPrompt;
+        return executeWithRotation(combined, temperature, maxOutputTokens);
+    }
+
+    /**
      * Overloaded method with default temperature 0.2.
      *
      * @param prompt The prompt to send

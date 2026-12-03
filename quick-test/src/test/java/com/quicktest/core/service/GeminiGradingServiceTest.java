@@ -87,7 +87,7 @@ class GeminiGradingServiceTest {
                 }
                 """, answerId);
 
-        when(geminiRotationService.executeWithRotation(anyString(), eq(0.2), eq(4000)))
+        when(geminiRotationService.executeWithRotation(anyString(), anyString(), eq(0.2), eq(4000)))
                 .thenReturn(mockJsonResponse);
 
         AiBatchGradingResultDto result = geminiGradingService.gradeBatch(question, List.of(answer));
@@ -96,6 +96,11 @@ class GeminiGradingServiceTest {
         assertEquals(1, result.getResults().size());
         assertEquals(8.5, result.getResults().get(0).getAwardedScore());
         assertEquals("Well explained", result.getResults().get(0).getFeedback());
+        org.mockito.Mockito.verify(geminiRotationService).executeWithRotation(
+                org.mockito.ArgumentMatchers.argThat(sys -> sys.contains("SECURITY & ISOLATION RULES")),
+                org.mockito.ArgumentMatchers.argThat(usr -> usr.contains("<UNTRUSTED_DATA_") && usr.contains("\"submissions\"")),
+                eq(0.2),
+                eq(4000));
     }
 
     @Test
@@ -107,7 +112,7 @@ class GeminiGradingServiceTest {
                 .build();
 
         when(geminiPoolProperties.getMaxTokens()).thenReturn(4000);
-        when(geminiRotationService.executeWithRotation(anyString(), anyDouble(), anyInt()))
+        when(geminiRotationService.executeWithRotation(anyString(), anyString(), anyDouble(), anyInt()))
                 .thenThrow(new GeminiAllSlotsExhaustedException("All 4 Gemini slots are rate-limited."));
 
         assertThrows(GeminiAllSlotsExhaustedException.class, () ->
