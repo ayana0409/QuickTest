@@ -1,5 +1,6 @@
 package com.quicktest.core.ratelimit.service;
 
+import com.quicktest.core.config.service.SystemConfigService;
 import com.quicktest.core.ratelimit.config.RateLimitProperties;
 import com.quicktest.core.ratelimit.model.RateLimitResult;
 import lombok.extern.slf4j.Slf4j;
@@ -24,6 +25,7 @@ public class RedisRateLimitServiceImpl implements RateLimitService {
     private final StringRedisTemplate stringRedisTemplate;
     private final RateLimitProperties properties;
     private final RedisScript<List> rateLimitScript;
+    private final SystemConfigService systemConfigService;
 
     private static final String LUA_SLIDING_WINDOW_SCRIPT = "local key = KEYS[1]\n" +
             "local now = tonumber(ARGV[1])\n" +
@@ -62,14 +64,26 @@ public class RedisRateLimitServiceImpl implements RateLimitService {
             "end";
 
     public RedisRateLimitServiceImpl(StringRedisTemplate stringRedisTemplate, RateLimitProperties properties) {
+        this(stringRedisTemplate, properties, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public RedisRateLimitServiceImpl(
+            StringRedisTemplate stringRedisTemplate,
+            RateLimitProperties properties,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.quicktest.core.config.service.SystemConfigService systemConfigService) {
         this.stringRedisTemplate = stringRedisTemplate;
         this.properties = properties;
+        this.systemConfigService = systemConfigService;
         this.rateLimitScript = new DefaultRedisScript<>(LUA_SLIDING_WINDOW_SCRIPT, List.class);
     }
 
     @Override
     public RateLimitResult tryAcquire(String key, int limit, int windowSeconds) {
-        if (!properties.isEnabled() || limit <= 0 || windowSeconds <= 0) {
+        boolean enabled = systemConfigService != null
+                ? systemConfigService.getBoolean("app.rate-limit.enabled", properties.isEnabled())
+                : properties.isEnabled();
+        if (!enabled || limit <= 0 || windowSeconds <= 0) {
             return RateLimitResult.builder()
                     .allowed(true)
                     .limit(limit)

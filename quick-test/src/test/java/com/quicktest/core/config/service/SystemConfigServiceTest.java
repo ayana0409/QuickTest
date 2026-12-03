@@ -126,4 +126,24 @@ class SystemConfigServiceTest {
         verify(systemConfigRepository).deleteByConfigKey("gemini.batch-size");
         verify(stringRedisTemplate).delete("sys:cfg:gemini.batch-size");
     }
+
+    @Test
+    @DisplayName("Update: Should reject unknown keys, invalid types, and out-of-bounds integers")
+    void shouldRejectInvalidConfigUpdates() {
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.quicktest.core.exception.AppException.class,
+                () -> systemConfigService.updateConfig("unknown.arbitrary.key", "abc", "admin"));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.quicktest.core.exception.AppException.class,
+                () -> systemConfigService.updateConfig("app.rate-limit.enabled", "maybe", "admin"));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.quicktest.core.exception.AppException.class,
+                () -> systemConfigService.updateConfig("gemini.timeout-seconds", "1", "admin"));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.quicktest.core.exception.AppException.class,
+                () -> systemConfigService.updateConfig("gemini.batch-size", "not_a_number", "admin"));
+    }
 }

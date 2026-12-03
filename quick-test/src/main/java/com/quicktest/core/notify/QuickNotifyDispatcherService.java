@@ -79,10 +79,20 @@ public class QuickNotifyDispatcherService {
     }
 
     /**
-     * Broadcasts an exam lifecycle event (e.g. EXAM_CLOSED, AUTO_SUBMIT) to all candidates in an exam.
+     * Broadcasts an exam lifecycle event (e.g. EXAM_CLOSED, AUTO_SUBMIT) to all active candidate
+     * channels (att_{attemptId}) as well as the teacher monitoring channel (exam_monitor_{examId}).
      */
     @Async("quickNotifyExecutor")
-    public void dispatchExamLifecycleEvent(UUID examId, String eventType, String action, String reason, String message) {
+    public void dispatchExamLifecycleEvent(
+            UUID examId,
+            java.util.Collection<UUID> attemptIds,
+            String eventType,
+            String action,
+            String reason,
+            String message) {
+        if (examId == null) {
+            return;
+        }
         Map<String, Object> data = new HashMap<>();
         data.put("message", message != null ? message : "Thông báo kỳ thi");
         data.put("eventType", eventType);
@@ -90,6 +100,13 @@ public class QuickNotifyDispatcherService {
         data.put("examId", examId.toString());
         data.put("reason", reason);
 
+        if (attemptIds != null) {
+            for (UUID attemptId : attemptIds) {
+                if (attemptId != null) {
+                    sendNotifyEnvelope("att_" + attemptId, "high", data);
+                }
+            }
+        }
         sendNotifyEnvelope("exam_monitor_" + examId, "high", data);
     }
 

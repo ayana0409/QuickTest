@@ -44,8 +44,21 @@ public class RateLimitAspect {
     private final ExpressionParser expressionParser = new SpelExpressionParser();
     private final ParameterNameDiscoverer parameterNameDiscoverer = new DefaultParameterNameDiscoverer();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.quicktest.core.config.service.SystemConfigService systemConfigService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.quicktest.core.ratelimit.config.RateLimitProperties rateLimitProperties;
+
     @Around("@annotation(rateLimit)")
     public Object enforceRateLimit(ProceedingJoinPoint joinPoint, RateLimit rateLimit) throws Throwable {
+        boolean defaultEnabled = rateLimitProperties == null || rateLimitProperties.isEnabled();
+        boolean enabled = systemConfigService != null
+                ? systemConfigService.getBoolean("app.rate-limit.enabled", defaultEnabled)
+                : defaultEnabled;
+        if (!enabled) {
+            return joinPoint.proceed();
+        }
         ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
         HttpServletRequest request = attributes != null ? attributes.getRequest() : null;
         HttpServletResponse response = attributes != null ? attributes.getResponse() : null;

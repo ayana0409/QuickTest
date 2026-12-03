@@ -66,6 +66,9 @@ public class JwtTokenProvider {
     }
 
     private SecretKey buildSigningKey(String secret) {
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalArgumentException("JWT signing secret must not be null or blank");
+        }
         byte[] keyBytes;
         try {
             keyBytes = Decoders.BASE64.decode(secret);
@@ -74,6 +77,9 @@ public class JwtTokenProvider {
             }
         } catch (Exception ex) {
             keyBytes = secret.getBytes(StandardCharsets.UTF_8);
+        }
+        if (keyBytes.length < 32) {
+            throw new IllegalArgumentException("JWT signing secret must be at least 32 bytes (256 bits) for HS256");
         }
         return Keys.hmacShaKeyFor(keyBytes);
     }
