@@ -315,8 +315,21 @@ export class ProctoringRealtimeManager {
 
     const brokerUrl = this.formatStompBrokerUrl(this.stompBaseUrl);
 
+    const connectHeaders: Record<string, string> = {};
+    if (typeof window !== 'undefined') {
+      const authToken = localStorage.getItem('token') || localStorage.getItem('accessToken');
+      if (authToken) {
+        connectHeaders['Authorization'] = `Bearer ${authToken}`;
+      }
+      const guestId = localStorage.getItem('quicktest_guest_id');
+      if (guestId) {
+        connectHeaders['X-Guest-Identifier'] = guestId;
+      }
+    }
+
     this.stompClient = new StompClient({
       brokerURL: brokerUrl,
+      connectHeaders,
       reconnectDelay: 5000,
       heartbeatIncoming: 10000,
       heartbeatOutgoing: 10000,
@@ -354,10 +367,10 @@ export class ProctoringRealtimeManager {
           (message) => this.handleStompMessage(message.body)
         );
       }
-      // 2. Exam room level announcements (e.g. EXAM_CLOSED)
+      // 2. Exam room level lifecycle announcements (e.g. EXAM_CLOSED)
       if (this.examId) {
         this.stompClient.subscribe(
-          `/topic/exams/${this.examId}/proctoring`,
+          `/topic/exams/${this.examId}/lifecycle`,
           (message) => this.handleStompMessage(message.body)
         );
       }

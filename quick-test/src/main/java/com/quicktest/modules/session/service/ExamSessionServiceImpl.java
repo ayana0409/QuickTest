@@ -407,6 +407,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                     .reason(reason)
                     .message("Đề thi đã kết thúc. Toàn bộ bài làm đang được hệ thống tự động thu.")
                     .build();
+            messagingTemplate.convertAndSend("/topic/exams/" + examId + "/lifecycle", examMessage);
             messagingTemplate.convertAndSend("/topic/exams/" + examId + "/proctoring", examMessage);
         } catch (Exception ex) {
             log.warn("Failed to dispatch WebSocket exam-level event for examId: {}", examId, ex);
@@ -700,13 +701,6 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     }
 
     private String extractIp(HttpServletRequest request) {
-        if (request == null) {
-            return "UNKNOWN";
-        }
-        String xForwardedFor = request.getHeader("X-Forwarded-For");
-        if (xForwardedFor != null && !xForwardedFor.isBlank()) {
-            return xForwardedFor.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+        return com.quicktest.core.ratelimit.util.ClientIpResolver.getClientIp(request);
     }
 }
