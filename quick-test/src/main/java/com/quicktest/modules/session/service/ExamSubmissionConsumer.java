@@ -96,9 +96,22 @@ public class ExamSubmissionConsumer {
                 if (qDto.getQuestionType() == QuestionType.SINGLE_CHOICE
                         || qDto.getQuestionType() == QuestionType.MULTIPLE_CHOICE) {
 
-                    Set<UUID> chosenOptionIds = answerDraft.getSelectedOptionIds() != null
+                    Set<UUID> rawChosen = answerDraft.getSelectedOptionIds() != null
                             ? answerDraft.getSelectedOptionIds()
                             : Collections.emptySet();
+                    Set<UUID> validOptionIds = qDto.getValidOptionIds();
+
+                    // Filter out forged or foreign option IDs that do not belong to this question
+                    Set<UUID> chosenOptionIds;
+                    if (validOptionIds != null && !validOptionIds.isEmpty()) {
+                        var stream = rawChosen.stream().filter(id -> id != null && validOptionIds.contains(id));
+                        if (qDto.getQuestionType() == QuestionType.SINGLE_CHOICE) {
+                            stream = stream.limit(1);
+                        }
+                        chosenOptionIds = stream.collect(Collectors.toCollection(LinkedHashSet::new));
+                    } else {
+                        chosenOptionIds = rawChosen;
+                    }
 
                     Set<AnswerOption> chosenOptions = chosenOptionIds.stream()
                             .map(optId -> AnswerOption.builder().id(optId).build())
@@ -265,7 +278,7 @@ public class ExamSubmissionConsumer {
             redisExamSessionService.releaseSubmissionLock(attemptId);
         } catch (org.springframework.dao.DataIntegrityViolationException nonRecoverableEx) {
             log.error("Non-recoverable data integrity error processing submission for attemptId: {}. Acknowledging message to prevent infinite retry loop.", attemptId, nonRecoverableEx);
-            cleanupViolationKeys(attemptId);
+            // Do NOT clear violation keys on integrity error so proctoring audit logs remain intact
             redisExamSessionService.releaseSubmissionLock(attemptId);
         } catch (Exception ex) {
             log.error("Fatal error processing submission for attemptId: {}", attemptId, ex);
@@ -296,11 +309,19 @@ public class ExamSubmissionConsumer {
                             .collect(Collectors.toSet())
                     : Collections.emptySet();
 
+            Set<UUID> validIds = q.getOptions() != null
+                    ? q.getOptions().stream()
+                            .map(AnswerOption::getId)
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.toSet())
+                    : Collections.emptySet();
+
             QuestionGradingDto dto = QuestionGradingDto.builder()
                     .questionId(q.getId())
                     .questionType(q.getQuestionType())
                     .points(q.getPoints())
                     .correctOptionIds(correctIds)
+                    .validOptionIds(validIds)
                     .sampleAnswer(q.getSampleAnswer())
                     .numericTolerance(q.getNumericTolerance())
                     .gradingRubric(q.getGradingRubric())

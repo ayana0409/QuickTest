@@ -97,6 +97,19 @@ public class RedisExamSessionServiceImpl implements RedisExamSessionService {
     }
 
     @Override
+    public boolean acquireStartExamLock(UUID examId, String candidateKey, long ttlSeconds) {
+        String lockKey = buildStartLockKey(examId, candidateKey);
+        Boolean acquired = redisTemplate.opsForValue().setIfAbsent(lockKey, "LOCKED", Duration.ofSeconds(ttlSeconds));
+        return Boolean.TRUE.equals(acquired);
+    }
+
+    @Override
+    public void releaseStartExamLock(UUID examId, String candidateKey) {
+        String lockKey = buildStartLockKey(examId, candidateKey);
+        redisTemplate.delete(lockKey);
+    }
+
+    @Override
     public void cacheExamGradingKey(UUID examId, List<QuestionGradingDto> questions, long ttlMinutes) {
         String key = buildGradingKey(examId);
         try {
@@ -121,6 +134,15 @@ public class RedisExamSessionServiceImpl implements RedisExamSessionService {
             log.warn("Failed to deserialize cached exam grading key for examId: {}", examId, ex);
             return null;
         }
+    }
+
+    @Override
+    public void evictExamGradingKey(UUID examId) {
+        if (examId == null) {
+            return;
+        }
+        redisTemplate.delete(buildGradingKey(examId));
+        log.info("Evicted cached exam grading key for examId: {}", examId);
     }
 
     @Override
@@ -195,5 +217,9 @@ public class RedisExamSessionServiceImpl implements RedisExamSessionService {
 
     private String buildGradingKey(UUID examId) {
         return EXAM_KEY_PREFIX + examId + GRADING_KEY_SUFFIX;
+    }
+
+    private String buildStartLockKey(UUID examId, String candidateKey) {
+        return EXAM_KEY_PREFIX + "start-lock:" + examId + ":" + candidateKey;
     }
 }

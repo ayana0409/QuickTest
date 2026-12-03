@@ -5,6 +5,7 @@ import com.quicktest.core.exception.AttemptLimitExceededException;
 import com.quicktest.core.exception.ExamClosedException;
 import com.quicktest.core.exception.ResourceNotFoundException;
 import com.quicktest.core.exception.SessionExpiredException;
+import com.quicktest.core.notify.QuickNotifyDispatcherService;
 import com.quicktest.core.notify.QuickNotifyTokenService;
 import com.quicktest.modules.assessment.entity.AnswerOption;
 import com.quicktest.modules.assessment.entity.Exam;
@@ -52,6 +53,9 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     private final SimpMessagingTemplate messagingTemplate;
     private final CandidateAccessGuard candidateAccessGuard;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private QuickNotifyDispatcherService quickNotifyDispatcherService;
+
     @Override
     @Transactional
     public ExamPaperResponse startExam(StartExamRequest request, User currentUser, HttpServletRequest servletRequest) {
@@ -78,65 +82,80 @@ public class ExamSessionServiceImpl implements ExamSessionService {
             throw new ExamClosedException("Exam has already closed at: " + exam.getEndTime());
         }
 
-        // 3. Resolve candidate identity and check attempt limits
-        ExamAttempt attempt;
+        // 3. Resolve candidate identity, acquire per-candidate start lock, and check attempt limits
+        String candidateKey;
         if (currentUser != null) {
-            // Authenticated candidate flow
-            Optional<ExamAttempt> activeAttempt = examAttemptRepository.findFirstByUserIdAndExamIdAndStatus(
-                    currentUser.getId(), exam.getId(), AttemptStatus.IN_PROGRESS);
-
-            if (activeAttempt.isPresent() && !isExpired(activeAttempt.get())
-                    && !redisExamSessionService.isSubmissionLocked(activeAttempt.get().getId())) {
-                log.info("Candidate has an active attempt in progress. Resuming attemptId: {}",
-                        activeAttempt.get().getId());
-                bindSessionLockIfPresent(activeAttempt.get(), servletRequest);
-                return buildMaskedPaper(activeAttempt.get(), exam);
-            }
-
-            long completedAttempts = examAttemptRepository.countByUserIdAndExamId(currentUser.getId(), exam.getId());
-            if (completedAttempts >= exam.getMaxAttempts()) {
-                throw new AttemptLimitExceededException("You have reached the maximum allowed attempts ("
-                        + exam.getMaxAttempts() + ") for this exam.");
-            }
-
-            attempt = createNewAttempt(exam, currentUser, null, null, servletRequest);
+            candidateKey = "user:" + currentUser.getId();
         } else {
-            // Guest candidate flow
             if (request.getGuestName() == null || request.getGuestName().isBlank() ||
                     request.getGuestIdentifier() == null || request.getGuestIdentifier().isBlank()) {
                 throw new AppException(
                         "Guest candidates must provide both full name and a unique identifier (student ID, email, or phone)");
             }
-
-            String guestName = request.getGuestName().trim();
-            String guestIdentifier = request.getGuestIdentifier().trim();
-
-            Optional<ExamAttempt> activeAttempt = examAttemptRepository.findFirstByExamIdAndGuestIdentifierAndStatus(
-                    exam.getId(), guestIdentifier, AttemptStatus.IN_PROGRESS);
-
-            if (activeAttempt.isPresent() && !isExpired(activeAttempt.get())
-                    && !redisExamSessionService.isSubmissionLocked(activeAttempt.get().getId())) {
-                log.info("Guest has an active attempt in progress. Resuming attemptId: {}",
-                        activeAttempt.get().getId());
-                bindSessionLockIfPresent(activeAttempt.get(), servletRequest);
-                return buildMaskedPaper(activeAttempt.get(), exam);
-            }
-
-            long completedAttempts = examAttemptRepository.countByGuestIdentifierAndExamId(guestIdentifier,
-                    exam.getId());
-            if (completedAttempts >= exam.getMaxAttempts()) {
-                throw new AttemptLimitExceededException("Maximum allowed attempts (" + exam.getMaxAttempts()
-                        + ") reached for identifier: " + guestIdentifier);
-            }
-
-            attempt = createNewAttempt(exam, null, guestName, guestIdentifier, servletRequest);
+            candidateKey = "guest:" + request.getGuestIdentifier().trim().toLowerCase(Locale.ROOT);
         }
 
-        ExamAttempt savedAttempt = examAttemptRepository.save(attempt);
-        log.info("Successfully started exam attempt ID: {} for exam ID: {}", savedAttempt.getId(), exam.getId());
-        bindSessionLockIfPresent(savedAttempt, servletRequest);
+        boolean startLockAcquired = redisExamSessionService.acquireStartExamLock(exam.getId(), candidateKey, 10L);
+        if (!startLockAcquired) {
+            throw new AppException("Exam session is currently being initialized. Please retry.", HttpStatus.CONFLICT);
+        }
 
-        return buildMaskedPaper(savedAttempt, exam);
+        try {
+            ExamAttempt attempt;
+            if (currentUser != null) {
+                // Authenticated candidate flow
+                Optional<ExamAttempt> activeAttempt = examAttemptRepository.findFirstByUserIdAndExamIdAndStatus(
+                        currentUser.getId(), exam.getId(), AttemptStatus.IN_PROGRESS);
+
+                if (activeAttempt.isPresent() && !isExpired(activeAttempt.get())
+                        && !redisExamSessionService.isSubmissionLocked(activeAttempt.get().getId())) {
+                    log.info("Candidate has an active attempt in progress. Resuming attemptId: {}",
+                            activeAttempt.get().getId());
+                    bindSessionLockIfPresent(activeAttempt.get(), servletRequest);
+                    return buildMaskedPaper(activeAttempt.get(), exam);
+                }
+
+                long completedAttempts = examAttemptRepository.countByUserIdAndExamId(currentUser.getId(), exam.getId());
+                if (completedAttempts >= exam.getMaxAttempts()) {
+                    throw new AttemptLimitExceededException("You have reached the maximum allowed attempts ("
+                            + exam.getMaxAttempts() + ") for this exam.");
+                }
+
+                attempt = createNewAttempt(exam, currentUser, null, null, servletRequest);
+            } else {
+                // Guest candidate flow (normalized lowercase identifier)
+                String guestName = request.getGuestName().trim();
+                String guestIdentifier = request.getGuestIdentifier().trim().toLowerCase(Locale.ROOT);
+
+                Optional<ExamAttempt> activeAttempt = examAttemptRepository.findFirstByExamIdAndGuestIdentifierIgnoreCaseAndStatus(
+                        exam.getId(), guestIdentifier, AttemptStatus.IN_PROGRESS);
+
+                if (activeAttempt.isPresent() && !isExpired(activeAttempt.get())
+                        && !redisExamSessionService.isSubmissionLocked(activeAttempt.get().getId())) {
+                    log.info("Guest has an active attempt in progress. Resuming attemptId: {}",
+                            activeAttempt.get().getId());
+                    bindSessionLockIfPresent(activeAttempt.get(), servletRequest);
+                    return buildMaskedPaper(activeAttempt.get(), exam);
+                }
+
+                long completedAttempts = examAttemptRepository.countByGuestIdentifierIgnoreCaseAndExamId(
+                        guestIdentifier, exam.getId());
+                if (completedAttempts >= exam.getMaxAttempts()) {
+                    throw new AttemptLimitExceededException("Maximum allowed attempts (" + exam.getMaxAttempts()
+                            + ") reached for identifier: " + guestIdentifier);
+                }
+
+                attempt = createNewAttempt(exam, null, guestName, guestIdentifier, servletRequest);
+            }
+
+            ExamAttempt savedAttempt = examAttemptRepository.save(attempt);
+            log.info("Successfully started exam attempt ID: {} for exam ID: {}", savedAttempt.getId(), exam.getId());
+            bindSessionLockIfPresent(savedAttempt, servletRequest);
+
+            return buildMaskedPaper(savedAttempt, exam);
+        } finally {
+            redisExamSessionService.releaseStartExamLock(exam.getId(), candidateKey);
+        }
     }
 
     @Override
@@ -248,6 +267,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
             if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
                 log.info("Exam attempt ID {} is already submitted or finalized (status: {})", attemptId,
                         attempt.getStatus());
+                redisExamSessionService.releaseSubmissionLock(attemptId);
                 return SubmitAcceptedResponse.builder()
                         .attemptId(attemptId)
                         .status("PROCESSING")
@@ -262,11 +282,11 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                 log.info("Accepting expired/late submission for attempt ID: {}", attemptId);
             }
 
-            // 3. Gather candidate answers (Redis drafts + optional direct payload merge)
+            // 3. Gather candidate answers (Redis drafts overwritten by latest SubmitExamRequest payload)
             Map<UUID, SaveAnswerRequest> answersMap = new HashMap<>(redisExamSessionService.getDraftAnswers(attemptId));
             if (request != null && request.getAnswers() != null) {
                 for (SaveAnswerRequest ans : request.getAnswers()) {
-                    if (ans.getQuestionId() != null && !answersMap.containsKey(ans.getQuestionId())) {
+                    if (ans.getQuestionId() != null) {
                         answersMap.put(ans.getQuestionId(), ans);
                     }
                 }
@@ -413,13 +433,32 @@ public class ExamSessionServiceImpl implements ExamSessionService {
             log.warn("Failed to dispatch WebSocket exam-level event for examId: {}", examId, ex);
         }
 
-        // 2. Fetch all in-progress attempts with 1 single query
-        List<ExamAttempt> inProgressAttempts = examAttemptRepository.findByExamIdAndStatus(examId,
-                AttemptStatus.IN_PROGRESS);
+        // 2. Fetch all in-progress attempts with 1 single JOIN FETCH query (avoids LazyInitializationException in parallelStream)
+        List<ExamAttempt> inProgressAttempts = examAttemptRepository.findByExamIdAndStatusWithExamAndUser(
+                examId, AttemptStatus.IN_PROGRESS);
 
         if (inProgressAttempts.isEmpty()) {
             log.info("No active in-progress attempts found for examId: {}", examId);
             return;
+        }
+
+        // Dispatch QuickNotify lifecycle event directly to each active candidate channel (att_{attemptId})
+        if (quickNotifyDispatcherService != null) {
+            try {
+                List<UUID> attemptIds = inProgressAttempts.stream()
+                        .map(ExamAttempt::getId)
+                        .toList();
+                quickNotifyDispatcherService.dispatchExamLifecycleEvent(
+                        examId,
+                        attemptIds,
+                        "EXAM_CLOSED",
+                        "AUTO_SUBMIT",
+                        reason,
+                        "Đề thi đã kết thúc. Toàn bộ bài làm đang được hệ thống tự động thu."
+                );
+            } catch (Exception ex) {
+                log.warn("Failed to dispatch QuickNotify lifecycle event for examId: {}", examId, ex);
+            }
         }
 
         log.info("Found {} in-progress attempt(s) to auto-submit for examId: {}. Submitting in parallel...",
@@ -548,10 +587,11 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     private ExamPaperResponse buildMaskedPaper(ExamAttempt attempt, Exam exam) {
         List<Question> questions = questionRepository.findByExamIdWithOptions(exam.getId());
 
-        // Question shuffling
+        // Deterministic question & option shuffling seeded by attemptId so F5/resume preserves exact order
+        long baseSeed = attempt.getId().getMostSignificantBits() ^ attempt.getId().getLeastSignificantBits();
         List<Question> processedQuestions = new ArrayList<>(questions);
         if (Boolean.TRUE.equals(exam.getShuffleQuestions())) {
-            Collections.shuffle(processedQuestions);
+            Collections.shuffle(processedQuestions, new Random(baseSeed));
         }
 
         List<QuestionInPaperDto> maskedQuestions = new ArrayList<>();
@@ -562,8 +602,11 @@ public class ExamSessionServiceImpl implements ExamSessionService {
 
             if (q.getOptions() != null && !q.getOptions().isEmpty()) {
                 List<AnswerOption> optionsCopy = new ArrayList<>(q.getOptions());
+                optionsCopy.sort(Comparator.comparing(AnswerOption::getOrderIndex, Comparator.nullsLast(Integer::compareTo))
+                        .thenComparing(AnswerOption::getId, Comparator.nullsLast(UUID::compareTo)));
                 if (Boolean.TRUE.equals(exam.getShuffleOptions())) {
-                    Collections.shuffle(optionsCopy);
+                    long optionSeed = baseSeed ^ q.getId().getMostSignificantBits() ^ q.getId().getLeastSignificantBits();
+                    Collections.shuffle(optionsCopy, new Random(optionSeed));
                 }
 
                 int optionIndex = 1;

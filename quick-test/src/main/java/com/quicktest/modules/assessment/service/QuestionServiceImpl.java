@@ -24,9 +24,12 @@ import com.quicktest.modules.assessment.repository.AnswerOptionRepository;
 import com.quicktest.modules.assessment.repository.ExamRepository;
 import com.quicktest.modules.assessment.repository.QuestionRepository;
 import com.quicktest.modules.iam.entity.User;
+import com.quicktest.modules.session.service.RedisExamSessionService;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
@@ -55,8 +58,17 @@ public class QuestionServiceImpl implements QuestionService {
     private final MediaDeleteProducer mediaDeleteProducer;
     private final RabbitTemplate rabbitTemplate;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private com.quicktest.config.CloudinaryProperties cloudinaryProperties;
+
+    @Autowired(required = false)
+    private RedisExamSessionService redisExamSessionService;
+
+    private void evictGradingKeySafely(UUID examId) {
+        if (redisExamSessionService != null && examId != null) {
+            redisExamSessionService.evictExamGradingKey(examId);
+        }
+    }
 
     @Override
     @Transactional
@@ -134,6 +146,7 @@ public class QuestionServiceImpl implements QuestionService {
         }
 
         Question savedQuestion = questionRepository.save(question);
+        evictGradingKeySafely(examId);
         return QuestionResponse.fromEntity(savedQuestion);
     }
 
@@ -159,7 +172,8 @@ public class QuestionServiceImpl implements QuestionService {
         if (imagePublicId != null && !imagePublicId.isBlank()) {
             String trimmedPid = imagePublicId.trim();
             if (trimmedPid.contains("..")
-                    || (!trimmedPid.startsWith("quick-test/questions/") && !trimmedPid.startsWith("quick-test/options/"))) {
+                    || (!trimmedPid.startsWith("quick-test/questions/")
+                            && !trimmedPid.startsWith("quick-test/options/"))) {
                 throw new AppException("Invalid imagePublicId prefix");
             }
         }
@@ -324,6 +338,7 @@ public class QuestionServiceImpl implements QuestionService {
         }
 
         Question updatedQuestion = questionRepository.save(question);
+        evictGradingKeySafely(question.getExam().getId());
 
         // Schedule deletion of removed media strictly AFTER transaction commits
         if (!mediaToDelete.isEmpty()) {
@@ -424,7 +439,8 @@ public class QuestionServiceImpl implements QuestionService {
                         .question(question)
                         .content(hasOptContent ? optionDto.getContent().trim() : null)
                         .imageUrl(hasOptImage ? optionDto.getImageUrl().trim() : null)
-                        .imagePublicId(optionDto.getImagePublicId() != null ? optionDto.getImagePublicId().trim() : null)
+                        .imagePublicId(
+                                optionDto.getImagePublicId() != null ? optionDto.getImagePublicId().trim() : null)
                         .isCorrect(Boolean.TRUE.equals(optionDto.getIsCorrect()))
                         .orderIndex(optionDto.getOrderIndex() != null ? optionDto.getOrderIndex() : optionIndex++)
                         .build();
@@ -456,7 +472,8 @@ public class QuestionServiceImpl implements QuestionService {
                 if (i < optionIndices.size()) {
                     int optIdx = optionIndices.get(i);
                     MultipartFile optFile = optionImages.get(i);
-                    if (optFile != null && !optFile.isEmpty() && optIdx >= 0 && optIdx < savedQuestion.getOptions().size()) {
+                    if (optFile != null && !optFile.isEmpty() && optIdx >= 0
+                            && optIdx < savedQuestion.getOptions().size()) {
                         AnswerOption savedOpt = savedQuestion.getOptions().get(optIdx);
                         try {
                             MediaUploadTaskMessage task = MediaUploadTaskMessage.builder()
@@ -477,6 +494,7 @@ public class QuestionServiceImpl implements QuestionService {
             }
         }
 
+        evictGradingKeySafely(examId);
         return QuestionResponse.fromEntity(savedQuestion);
     }
 
@@ -560,6 +578,7 @@ public class QuestionServiceImpl implements QuestionService {
             }
         }
 
+        evictGradingKeySafely(examId);
         return response;
     }
 
@@ -624,6 +643,7 @@ public class QuestionServiceImpl implements QuestionService {
 
         // 2. Bulk delete question itself in 1 SQL query
         questionRepository.deleteQuestionById(questionId);
+        evictGradingKeySafely(question.getExam().getId());
 
         // Schedule media deletion strictly AFTER transaction commit succeeds
         if (!mediaToDelete.isEmpty()) {
@@ -663,6 +683,7 @@ public class QuestionServiceImpl implements QuestionService {
         question.setReviewedBy(null);
 
         Question saved = questionRepository.save(question);
+        evictGradingKeySafely(question.getExam().getId());
 
         // Schedule old media deletion strictly AFTER transaction commits
         if (!mediaToDelete.isEmpty()) {
@@ -953,6 +974,7 @@ public class QuestionServiceImpl implements QuestionService {
             }
         }
 
+        evictGradingKeySafely(targetExamId);
         log.info("Successfully imported {} question(s) into exam ID: {} (queued {} background image clone tasks)",
                 results.size(), targetExamId, imageTasks.size());
         return results;

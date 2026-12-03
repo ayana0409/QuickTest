@@ -28,6 +28,9 @@ public class QuestionGradingDto implements Serializable {
     // Set of IDs of correct options (for SINGLE_CHOICE and MULTIPLE_CHOICE)
     private Set<UUID> correctOptionIds;
 
+    // Set of all valid option IDs belonging to this question
+    private Set<UUID> validOptionIds;
+
     // Standard answer or formula for NUMERIC
     private String sampleAnswer;
     private Double numericTolerance;

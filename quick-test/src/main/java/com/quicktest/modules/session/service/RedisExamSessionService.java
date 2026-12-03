@@ -47,6 +47,16 @@ public interface RedisExamSessionService {
     boolean isSubmissionLocked(UUID attemptId);
 
     /**
+     * Atomic lock (SETNX) per (examId, candidateKey) to prevent maxAttempts race condition on startExam.
+     */
+    boolean acquireStartExamLock(UUID examId, String candidateKey, long ttlSeconds);
+
+    /**
+     * Release start-exam lock for a candidate.
+     */
+    void releaseStartExamLock(UUID examId, String candidateKey);
+
+    /**
      * Cache master exam answer keys for fast RAM-based grading without DB queries.
      */
     void cacheExamGradingKey(UUID examId, List<QuestionGradingDto> questions, long ttlMinutes);
@@ -55,6 +65,11 @@ public interface RedisExamSessionService {
      * Retrieve cached master answer keys for an exam. Returns null on cache miss.
      */
     List<QuestionGradingDto> getExamGradingKey(UUID examId);
+
+    /**
+     * Evict cached master exam answer keys when exam or questions are modified.
+     */
+    void evictExamGradingKey(UUID examId);
 
     /**
      * Cache finalized submission result in Redis to serve instant client polling.

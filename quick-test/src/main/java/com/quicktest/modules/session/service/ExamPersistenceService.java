@@ -74,6 +74,13 @@ public class ExamPersistenceService {
         ExamAttempt attempt = examAttemptRepository.findById(attemptId)
                 .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
 
+        // Idempotency guard: never overwrite an already finalized/disqualified attempt on AMQP redelivery
+        if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
+            log.info("[ExamPersistence] Skipping duplicate persistence for attempt {} with status {}",
+                    attemptId, attempt.getStatus());
+            return;
+        }
+
         attempt.setStatus(finalStatus);
         attempt.setSubmitTime(submitTime != null ? submitTime : LocalDateTime.now());
         attempt.setTotalScore(totalScore);

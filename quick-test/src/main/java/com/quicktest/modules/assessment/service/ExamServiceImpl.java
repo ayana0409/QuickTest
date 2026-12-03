@@ -24,9 +24,12 @@ import com.quicktest.modules.assessment.repository.QuestionRepository;
 import com.quicktest.core.service.MediaDeleteProducer;
 import com.quicktest.modules.iam.entity.User;
 import com.quicktest.modules.session.service.ExamSessionService;
+import com.quicktest.modules.session.service.RedisExamSessionService;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
@@ -62,6 +65,15 @@ public class ExamServiceImpl implements ExamService {
 
     private static final String ALPHANUMERIC_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    @Autowired(required = false)
+    private RedisExamSessionService redisExamSessionService;
+
+    private void evictGradingKeySafely(UUID examId) {
+        if (redisExamSessionService != null && examId != null) {
+            redisExamSessionService.evictExamGradingKey(examId);
+        }
+    }
 
     private final ExamRepository examRepository;
     private final QuestionRepository questionRepository;
@@ -171,6 +183,7 @@ public class ExamServiceImpl implements ExamService {
         exam.setEndTime(request.getEndTime());
 
         Exam updatedExam = examRepository.save(exam);
+        evictGradingKeySafely(examId);
         List<QuestionResponse> questions = fetchQuestionsWithOptions(examId);
         return ExamDetailResponse.fromEntityWithQuestions(updatedExam, questions);
     }
@@ -206,6 +219,7 @@ public class ExamServiceImpl implements ExamService {
         answerOptionRepository.deleteByExamId(examId);
         questionRepository.deleteByExamId(examId);
         examRepository.deleteExamById(examId);
+        evictGradingKeySafely(examId);
 
         // 3. Offload media deletions to RabbitMQ strictly AFTER transaction commits
         if (!mediaIdentifiers.isEmpty()) {
@@ -288,6 +302,7 @@ public class ExamServiceImpl implements ExamService {
 
         exam.setStatus(ExamStatus.PUBLISHED);
         Exam publishedExam = examRepository.save(exam);
+        evictGradingKeySafely(examId);
 
         List<QuestionResponse> questions = fetchQuestionsWithOptions(examId);
         return ExamDetailResponse.fromEntityWithQuestions(publishedExam, questions);
@@ -314,6 +329,7 @@ public class ExamServiceImpl implements ExamService {
 
         exam.setStatus(ExamStatus.CLOSED);
         Exam closedExam = examRepository.save(exam);
+        evictGradingKeySafely(examId);
 
         // Automatically collect and submit all active in-progress attempts for this
         // closed exam
@@ -375,6 +391,7 @@ public class ExamServiceImpl implements ExamService {
 
         exam.setStatus(ExamStatus.PUBLISHED);
         Exam republishedExam = examRepository.save(exam);
+        evictGradingKeySafely(examId);
         log.info("Exam ID: {} successfully republished", examId);
 
         List<QuestionResponse> questions = fetchQuestionsWithOptions(examId);
