@@ -23,6 +23,7 @@ import com.quicktest.modules.session.dto.QuestionGradingSummaryResponse;
 import com.quicktest.modules.session.dto.QuestionSubmissionsDetailResponse;
 import com.quicktest.modules.session.dto.TriggerAiGradingRequest;
 import com.quicktest.modules.session.dto.TriggerAiGradingResponse;
+import com.quicktest.modules.session.entity.AttemptStatus;
 import com.quicktest.modules.session.entity.CandidateAnswer;
 import com.quicktest.modules.session.entity.ExamAttempt;
 import com.quicktest.modules.session.entity.GradingStatus;
@@ -58,7 +59,8 @@ import com.quicktest.modules.session.dto.AiSingleGradeDto;
 
 /**
  * Implementation of QuestionGradingService providing question-centric grading
- * and delegating batch AI evaluation to QuestionGradingAsyncWorker for background execution.
+ * and delegating batch AI evaluation to QuestionGradingAsyncWorker for
+ * background execution.
  */
 @Slf4j
 @Service
@@ -101,7 +103,6 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
         this.concurrencyLimiter = concurrencyLimiter;
     }
 
-
     @Override
     @Transactional
     public ExamGradingQuestionsResponse getQuestionsForGrading(UUID examId, User teacher) {
@@ -136,7 +137,8 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
                 .map(Question::getId)
                 .toList();
 
-        // Single batch aggregation query: [questionId, totalCount, pendingCount, gradedCount]
+        // Single batch aggregation query: [questionId, totalCount, pendingCount,
+        // gradedCount]
         List<Object[]> countRows = candidateAnswerRepository.getGradingCountsByQuestionIds(questionIds);
 
         // Map counts by questionId: Map<UUID, long[]{total, pending, graded}>
@@ -146,12 +148,12 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
             long total = row[1] != null ? ((Number) row[1]).longValue() : 0L;
             long pending = row[2] != null ? ((Number) row[2]).longValue() : 0L;
             long graded = row[3] != null ? ((Number) row[3]).longValue() : 0L;
-            countMap.put(qId, new long[]{total, pending, graded});
+            countMap.put(qId, new long[] { total, pending, graded });
         }
 
         List<QuestionGradingSummaryResponse> summaries = new ArrayList<>(essayQuestions.size());
         for (Question q : essayQuestions) {
-            long[] counts = countMap.getOrDefault(q.getId(), new long[]{0L, 0L, 0L});
+            long[] counts = countMap.getOrDefault(q.getId(), new long[] { 0L, 0L, 0L });
 
             summaries.add(QuestionGradingSummaryResponse.builder()
                     .questionId(q.getId())
@@ -191,10 +193,12 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
             throw new AppException("Only essay questions support submission grading view", HttpStatus.BAD_REQUEST);
         }
 
-        // Self-heal: auto-resolve any legacy empty pending essay answers for this specific question
+        // Self-heal: auto-resolve any legacy empty pending essay answers for this
+        // specific question
         autoResolveEmptyPendingAnswers(questionId);
 
-        // Use un-sorted PageRequest because the JPQL query defines its own deterministic ORDER BY a.submitTime DESC NULLS LAST
+        // Use un-sorted PageRequest because the JPQL query defines its own
+        // deterministic ORDER BY a.submitTime DESC NULLS LAST
         Pageable safePageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize());
 
         Page<CandidateAnswer> answerPage;
@@ -275,7 +279,8 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
 
         for (ManualGradeItemRequest item : request.getItems()) {
             CandidateAnswer ans = candidateAnswerRepository.findById(item.getCandidateAnswerId())
-                    .orElseThrow(() -> new ResourceNotFoundException("CandidateAnswer", "id", item.getCandidateAnswerId()));
+                    .orElseThrow(
+                            () -> new ResourceNotFoundException("CandidateAnswer", "id", item.getCandidateAnswerId()));
 
             if (!ans.getQuestion().getId().equals(questionId)) {
                 throw new AppException(String.format("Answer ID %s does not belong to Question ID %s",
@@ -312,15 +317,17 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
     @Transactional
     @AuditLog(module = "GRADING", action = "TRIGGER_AI_GRADING")
     public TriggerAiGradingResponse triggerAiGrading(TriggerAiGradingRequest request, User teacher) {
-        // Fail-fast in production: Validate Gemini API key / rotation pool is configured before accepting async job
+        // Fail-fast in production: Validate Gemini API key / rotation pool is
+        // configured before accepting async job
         if (!geminiRotationService.hasAvailableSlots()) {
             throw new AppException(
                     "Google Gemini API key is not configured. Cannot perform AI grading. " +
-                    "Please configure 'gemini.keys' or 'gemini.api-key' in application.properties or set the GEMINI_KEY_1 environment variable.",
+                            "Please configure 'gemini.keys' or 'gemini.api-key' in application.properties or set the GEMINI_KEY_1 environment variable.",
                     HttpStatus.BAD_REQUEST);
         }
 
-        // If examId is omitted but questionId is provided, resolve examId from target question
+        // If examId is omitted but questionId is provided, resolve examId from target
+        // question
         UUID resolvedExamId = request.getExamId();
         if (resolvedExamId == null) {
             if (request.getQuestionId() == null) {
@@ -339,21 +346,27 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
 
         String jobId = UUID.randomUUID().toString();
 
-        // Enforce: max concurrent AI tasks per user account (shared between grading & quiz generation)
+        // Enforce: max concurrent AI tasks per user account (shared between grading &
+        // quiz generation)
         boolean userAcquired = concurrencyLimiter.tryAcquireSlot(teacher.getId(), jobId);
         if (!userAcquired) {
             int maxLimit = concurrencyLimiter.getMaxConcurrentTasksPerUser();
-            log.warn("[AI Grading] User {} attempted to spawn concurrent AI task exceeding limit of {}.", teacher.getId(), maxLimit);
+            log.warn("[AI Grading] User {} attempted to spawn concurrent AI task exceeding limit of {}.",
+                    teacher.getId(), maxLimit);
             throw new AppException(
-                    String.format("Tài khoản của bạn hiện đã đạt giới hạn tối đa %d tác vụ AI đang xử lý hoặc xếp hàng. " +
-                            "Vui lòng chờ các tác vụ hiện tại hoàn tất trước khi tạo thêm!", maxLimit),
+                    String.format(
+                            "Tài khoản của bạn hiện đã đạt giới hạn tối đa %d tác vụ AI đang xử lý hoặc xếp hàng. " +
+                                    "Vui lòng chờ các tác vụ hiện tại hoàn tất trước khi tạo thêm!",
+                            maxLimit),
                     HttpStatus.CONFLICT);
         }
 
-        // Acquire Redis Distributed Lock to prevent duplicate concurrent grading requests on the same exam (8-hour TTL)
+        // Acquire Redis Distributed Lock to prevent duplicate concurrent grading
+        // requests on the same exam (8-hour TTL)
         String lockKey = "ai:grading:lock:exam:" + targetExamId;
         String lockOwner = (teacher.getUsername() != null && !teacher.getUsername().isBlank())
-                ? teacher.getUsername() : teacher.getId().toString();
+                ? teacher.getUsername()
+                : teacher.getId().toString();
         Boolean acquired = stringRedisTemplate.opsForValue().setIfAbsent(lockKey, lockOwner, Duration.ofHours(8));
         if (!Boolean.TRUE.equals(acquired)) {
             concurrencyLimiter.releaseSlot(teacher.getId(), jobId);
@@ -365,8 +378,10 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
 
         try {
             int defaultBatchSize = systemConfigService.getInteger("gemini.batch-size", 5);
-            int batchSize = (request.getBatchSize() != null && request.getBatchSize() >= 1 && request.getBatchSize() <= 50)
-                    ? request.getBatchSize() : defaultBatchSize;
+            int batchSize = (request.getBatchSize() != null && request.getBatchSize() >= 1
+                    && request.getBatchSize() <= 50)
+                            ? request.getBatchSize()
+                            : defaultBatchSize;
 
             Map<UUID, List<UUID>> questionToAnswerIdsMap = new LinkedHashMap<>();
 
@@ -381,7 +396,8 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
             } else {
                 // Scope: SINGLE_QUESTION
                 if (request.getQuestionId() == null) {
-                    throw new AppException("questionId is required when scope is SINGLE_QUESTION", HttpStatus.BAD_REQUEST);
+                    throw new AppException("questionId is required when scope is SINGLE_QUESTION",
+                            HttpStatus.BAD_REQUEST);
                 }
 
                 Question question = questionRepository.findByIdWithOptionsAndExam(request.getQuestionId())
@@ -415,7 +431,8 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
             aiMetricsRedisService.registerActiveJob(
                     jobId, "AI_GRADING", targetExamId, exam.getTitle(), totalQuestions, totalSubmissions, "QUEUED");
 
-            // Register task in Teacher Tasks monitoring index (accessible from /teacher/ai-tasks)
+            // Register task in Teacher Tasks monitoring index (accessible from
+            // /teacher/ai-tasks)
             teacherAiTaskService.createTask(TeacherAiTaskDto.builder()
                     .taskId(jobId)
                     .type("AI_GRADING")
@@ -436,7 +453,8 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
 
             return TriggerAiGradingResponse.builder()
                     .status("ACCEPTED")
-                    .message(String.format("AI grading queued for %d essay question(s) with %d submission(s) using batch size %d.",
+                    .message(String.format(
+                            "AI grading queued for %d essay question(s) with %d submission(s) using batch size %d.",
                             totalQuestions, totalSubmissions, batchSize))
                     .totalQuestionsScheduled(totalQuestions)
                     .totalSubmissionsScheduled(totalSubmissions)
@@ -453,14 +471,20 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
     @Override
     @Transactional
     public AiSingleGradeDto gradeSingleAnswerWithAi(UUID candidateAnswerId, User teacher) {
-        log.info("Teacher {} requested AI grading for single candidate answer ID: {}", teacher.getId(), candidateAnswerId);
+        log.info("Teacher {} requested AI grading for single candidate answer ID: {}", teacher.getId(),
+                candidateAnswerId);
 
         CandidateAnswer answer = candidateAnswerRepository.findById(candidateAnswerId)
                 .orElseThrow(() -> new ResourceNotFoundException("CandidateAnswer", "id", candidateAnswerId));
 
         Exam exam = examRepository.findByIdWithCreatedBy(answer.getExamAttempt().getExam().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Exam", "id", answer.getExamAttempt().getExam().getId()));
+                .orElseThrow(
+                        () -> new ResourceNotFoundException("Exam", "id", answer.getExamAttempt().getExam().getId()));
         verifyExamOwnership(exam, teacher);
+
+        if (answer.getExamAttempt().getStatus() == AttemptStatus.DISQUALIFIED) {
+            throw new AppException("Cannot grade a disqualified exam attempt", HttpStatus.BAD_REQUEST);
+        }
 
         Question question = answer.getQuestion();
         if (question.getQuestionType() != QuestionType.ESSAY_TEXT) {
@@ -488,17 +512,24 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
     }
 
     /**
-     * Verifies that the authenticated teacher is the owner of the exam.
+     * Verifies that the authenticated teacher is the owner of the exam (or an
+     * ADMIN).
      */
     private void verifyExamOwnership(Exam exam, User teacher) {
-        if (exam == null || exam.getCreatedBy() == null || !exam.getCreatedBy().getId().equals(teacher.getId())) {
+        if (teacher != null && teacher.getRole() == com.quicktest.modules.iam.entity.Role.ADMIN) {
+            return;
+        }
+        if (exam == null || exam.getCreatedBy() == null || teacher == null
+                || !exam.getCreatedBy().getId().equals(teacher.getId())) {
             throw new AppException("You do not have permission to grade or access this exam", HttpStatus.FORBIDDEN);
         }
     }
 
     /**
-     * Automatically resolves pending essay answers that candidates left empty for a specific question.
-     * Transitions them to AUTO_GRADED with 0 score and finalizes attempts if no pending questions remain.
+     * Automatically resolves pending essay answers that candidates left empty for a
+     * specific question.
+     * Transitions them to AUTO_GRADED with 0 score and finalizes attempts if no
+     * pending questions remain.
      */
     private void autoResolveEmptyPendingAnswers(UUID questionId) {
         try {
@@ -517,7 +548,8 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
                 if (!affectedAttemptIds.isEmpty()) {
                     asyncWorker.finalizeAffectedAttempts(affectedAttemptIds);
                 }
-                log.info("Auto-resolved {} empty pending essay answers for question ID: {}", emptyAnswers.size(), questionId);
+                log.info("Auto-resolved {} empty pending essay answers for question ID: {}", emptyAnswers.size(),
+                        questionId);
             }
         } catch (Exception ex) {
             log.warn("Failed to auto-resolve empty pending answers for question {}: {}", questionId, ex.getMessage());
@@ -525,8 +557,10 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
     }
 
     /**
-     * Automatically resolves pending essay answers that candidates left empty across an entire exam.
-     * Transitions them to AUTO_GRADED with 0 score and finalizes attempts if no pending questions remain.
+     * Automatically resolves pending essay answers that candidates left empty
+     * across an entire exam.
+     * Transitions them to AUTO_GRADED with 0 score and finalizes attempts if no
+     * pending questions remain.
      */
     private void autoResolveEmptyPendingAnswersForExam(UUID examId) {
         try {

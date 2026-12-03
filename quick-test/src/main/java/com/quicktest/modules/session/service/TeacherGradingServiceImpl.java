@@ -9,6 +9,8 @@ import com.quicktest.modules.assessment.entity.Exam;
 import com.quicktest.modules.assessment.entity.Question;
 import com.quicktest.modules.assessment.entity.QuestionType;
 import com.quicktest.modules.assessment.repository.ExamRepository;
+import com.quicktest.modules.assessment.repository.QuestionRepository;
+import com.quicktest.modules.iam.entity.Role;
 import com.quicktest.modules.iam.entity.User;
 import com.quicktest.modules.session.dto.*;
 import com.quicktest.modules.session.entity.AttemptStatus;
@@ -44,6 +46,7 @@ import java.util.UUID;
 public class TeacherGradingServiceImpl implements TeacherGradingService {
 
     private final ExamRepository examRepository;
+    private final QuestionRepository questionRepository;
     private final ExamAttemptRepository examAttemptRepository;
     private final CandidateAnswerRepository candidateAnswerRepository;
     private final RedisExamSessionService redisExamSessionService;
@@ -207,6 +210,9 @@ public class TeacherGradingServiceImpl implements TeacherGradingService {
         if (attempt.getStatus() == AttemptStatus.IN_PROGRESS) {
             throw new AppException("Cannot grade an exam attempt that is still in progress", HttpStatus.BAD_REQUEST);
         }
+        if (attempt.getStatus() == AttemptStatus.DISQUALIFIED) {
+            throw new AppException("Cannot grade a disqualified exam attempt", HttpStatus.BAD_REQUEST);
+        }
 
         for (GradeEssayItemRequest item : request.getGrades()) {
             CandidateAnswer ans = candidateAnswerRepository.findById(item.getCandidateAnswerId())
@@ -254,16 +260,35 @@ public class TeacherGradingServiceImpl implements TeacherGradingService {
 
         examAttemptRepository.save(attempt);
 
-        // Synchronize updated result with Redis Cache
+        // Synchronize updated result with Redis Cache, respecting showResultsToStudents
+        boolean showResults = attempt.getExam() == null
+                || !Boolean.FALSE.equals(attempt.getExam().getShowResultsToStudents());
+        Double rawMaxScore = (attempt.getExam() != null && questionRepository != null)
+                ? questionRepository.sumPointsByExamId(attempt.getExam().getId())
+                : null;
+        double resolvedMaxScore = (rawMaxScore != null && rawMaxScore > 0.0) ? rawMaxScore : 10.0;
+        boolean isGuest = attempt.getUser() == null;
+        String candidateName = resolveCandidateName(attempt);
+        String resultMessage;
+        if (!showResults) {
+            resultMessage = "Bài thi đã được nộp thành công. Điểm số được ẩn theo cấu hình của giáo viên.";
+        } else {
+            resultMessage = remainingPending == 0
+                    ? "Bài thi đã được nộp và hoàn tất chấm điểm tự động."
+                    : "Bài thi đã nộp thành công và đang chờ giáo viên chấm phần tự luận.";
+        }
+
         SubmitResultResponse cachedResult = SubmitResultResponse.builder()
                 .attemptId(attempt.getId())
-                .examTitle(attempt.getExam().getTitle())
+                .examTitle(attempt.getExam() != null ? attempt.getExam().getTitle() : null)
                 .status(attempt.getStatus())
-                .totalScore(attempt.getTotalScore())
+                .totalScore(showResults ? attempt.getTotalScore() : null)
+                .maxScore(showResults ? resolvedMaxScore : null)
+                .showResultsToStudents(showResults)
+                .isGuest(isGuest)
+                .candidateName(candidateName)
                 .submitTime(attempt.getSubmitTime())
-                .message(remainingPending == 0
-                        ? "Bài thi đã được nộp và hoàn tất chấm điểm tự động."
-                        : "Bài thi đã nộp thành công và đang chờ giáo viên chấm phần tự luận.")
+                .message(resultMessage)
                 .build();
         redisExamSessionService.cacheSubmissionResult(attempt.getId(), cachedResult, 1440L);
         redisExamSessionService.cacheAttemptMetadata(attempt.getId(), com.quicktest.modules.session.dto.AttemptMetadataDto.builder()
@@ -356,7 +381,10 @@ public class TeacherGradingServiceImpl implements TeacherGradingService {
     }
 
     private void verifyExamOwnership(Exam exam, User currentTeacher) {
-        if (exam.getCreatedBy() == null || currentTeacher == null
+        if (currentTeacher != null && currentTeacher.getRole() == Role.ADMIN) {
+            return;
+        }
+        if (exam == null || exam.getCreatedBy() == null || currentTeacher == null
                 || !exam.getCreatedBy().getId().equals(currentTeacher.getId())) {
             throw new AccessDeniedException("You are not authorized to view or grade submissions for this exam");
         }
