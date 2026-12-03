@@ -284,86 +284,23 @@ export default function ExamRunnerPage({ params }: ExamRunnerPageProps) {
           }
         }
       } catch (err: unknown) {
-        console.warn('Could not resume session from backend, loading fallback mock paper:', err);
+        console.error('Failed to load exam session:', err);
         if (!isMounted) return;
 
-        // Realistic fallback exam paper for offline / preview testing
-        const fallbackPaper: ExamPaper = {
-          attemptId,
-          examId: 'sample-exam-id',
-          examTitle: 'Bộ câu hỏi Thử nghiệm: Kiến trúc Vi dịch vụ & Bảo mật Spring Boot',
-          examDescription: 'Nội dung kiểm tra thực hành Quick Test.',
-          durationMinutes: 45,
-          totalQuestions: 5,
-          startTime: new Date().toISOString(),
-          expireAt: new Date(Date.now() + 45 * 60 * 1000).toISOString(),
-          serverTime: new Date().toISOString(),
-          remainingSeconds: 45 * 60,
-          candidateName: 'Người làm bài Thử nghiệm',
-          candidateIdentifier: 'QT-2026-88',
-          questions: [
-            {
-              id: 'q-1',
-              orderIndex: 1,
-              content:
-                'Trong kiến trúc Spring Cloud, thành phần nào giữ vai trò Service Registry cho phép các dịch vụ tự động đăng ký và khám phá lẫn nhau?',
-              questionType: 'SINGLE_CHOICE',
-              points: 2.0,
-              options: [
-                { id: 'opt-1-1', orderIndex: 1, content: 'Spring Cloud Netflix Eureka / HashiCorp Consul' },
-                { id: 'opt-1-2', orderIndex: 2, content: 'Spring Cloud Gateway' },
-                { id: 'opt-1-3', orderIndex: 3, content: 'Spring Cloud Config Server' },
-                { id: 'opt-1-4', orderIndex: 4, content: 'Resilience4j Circuit Breaker' },
-              ],
-            },
-            {
-              id: 'q-2',
-              orderIndex: 2,
-              content:
-                'Những cơ chế nào sau đây được khuyến nghị để bảo vệ API chống lại các cuộc tấn công Brute Force và Denial of Service (DoS)? (Chọn các đáp án đúng)',
-              questionType: 'MULTIPLE_CHOICE',
-              points: 2.5,
-              options: [
-                { id: 'opt-2-1', orderIndex: 1, content: 'Áp dụng Rate Limiting bằng thuật toán Token Bucket (e.g. Bucket4j / Redis)' },
-                { id: 'opt-2-2', orderIndex: 2, content: 'Kích hoạt Web Application Firewall (WAF) và IP Throttling' },
-                { id: 'opt-2-3', orderIndex: 3, content: 'Vô hiệu hóa hoàn toàn CORS trên toàn hệ thống' },
-                { id: 'opt-2-4', orderIndex: 4, content: 'Sử dụng Captcha sau nhiều lần thử đăng nhập thất bại' },
-              ],
-            },
-            {
-              id: 'q-3',
-              orderIndex: 3,
-              content:
-                'Nếu một hệ thống phân tán xử lý 12,000 requests/phút, trung bình số requests mỗi giây (RPS) mà hệ thống cần gánh chịu là bao nhiêu?',
-              questionType: 'NUMERIC',
-              points: 1.5,
-            },
-            {
-              id: 'q-4',
-              orderIndex: 4,
-              content:
-                'Hãy phân tích ưu và nhược điểm của việc sử dụng JWT (JSON Web Token) so với Server-side Session trong kiến trúc Microservices có tải cao.',
-              questionType: 'ESSAY_TEXT',
-              points: 3.0,
-            },
-            {
-              id: 'q-5',
-              orderIndex: 5,
-              content:
-                'Giao thức nào sau đây chạy trực tiếp trên nền TCP và được sử dụng rộng rãi trong các hệ thống truyền nhận message hiệu năng cao giữa microservices?',
-              questionType: 'SINGLE_CHOICE',
-              points: 1.0,
-              options: [
-                { id: 'opt-5-1', orderIndex: 1, content: 'AMQP / Kafka Binary Protocol' },
-                { id: 'opt-5-2', orderIndex: 2, content: 'HTTP/1.1' },
-                { id: 'opt-5-3', orderIndex: 3, content: 'SMTP' },
-                { id: 'opt-5-4', orderIndex: 4, content: 'FTP' },
-              ],
-            },
-          ],
-        };
+        const axiosErr = err as { response?: { status?: number; data?: { message?: string } }; message?: string };
+        const backendMessage = axiosErr?.response?.data?.message;
+        const statusCode = axiosErr?.response?.status;
 
-        initExam(fallbackPaper);
+        if (isUUID(attemptId) && statusCode === 400 && backendMessage?.toLowerCase().includes('not in progress')) {
+          router.replace(`/exam/${attemptId}/result`);
+          return;
+        }
+
+        setLoadError(
+          backendMessage ||
+            axiosErr?.message ||
+            'Không thể tải phiên làm bài. Phiên thi có thể đã kết thúc hoặc không hợp lệ.'
+        );
       } finally {
         if (isMounted) {
           setIsLoadingPaper(false);
@@ -789,6 +726,35 @@ export default function ExamRunnerPage({ params }: ExamRunnerPageProps) {
   };
 
   // 8. Loading & Error Views
+  if (loadError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#0D1117] text-zinc-100 p-6 select-none">
+        <div className="max-w-md w-full rounded-2xl bg-[#161B22] border border-zinc-800 p-6 text-center space-y-4">
+          <h2 className="text-lg font-bold text-[#E6EDF3]">Không thể mở phiên làm bài</h2>
+          <p className="text-sm text-zinc-400">{loadError}</p>
+          <div className="flex items-center justify-center gap-3 pt-2">
+            {isUUID(attemptId) && (
+              <button
+                type="button"
+                onClick={() => router.push(`/exam/${attemptId}/result`)}
+                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition"
+              >
+                Xem kết quả bài thi
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => router.push('/student')}
+              className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm font-medium text-zinc-200 transition"
+            >
+              Về trang chủ
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (isLoadingPaper || !examPaper) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#0D1117] text-zinc-100 select-none">
