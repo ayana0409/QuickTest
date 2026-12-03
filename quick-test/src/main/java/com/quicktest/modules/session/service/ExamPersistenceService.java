@@ -1,5 +1,6 @@
 package com.quicktest.modules.session.service;
 
+import com.quicktest.config.CacheEvictionService;
 import com.quicktest.core.exception.ResourceNotFoundException;
 import com.quicktest.modules.proctoring.entity.ViolationLog;
 import com.quicktest.modules.proctoring.repository.ViolationLogRepository;
@@ -10,6 +11,8 @@ import com.quicktest.modules.session.repository.CandidateAnswerRepository;
 import com.quicktest.modules.session.repository.ExamAttemptRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,8 +21,10 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Dedicated persistence helper managing short-lived database transactions (< 15ms)
- * to keep HikariCP connection pool usage at a strict minimum during peak submission load.
+ * Dedicated persistence helper managing short-lived database transactions (<
+ * 15ms)
+ * to keep HikariCP connection pool usage at a strict minimum during peak
+ * submission load.
  */
 @Slf4j
 @Service
@@ -30,8 +35,18 @@ public class ExamPersistenceService {
     private final ExamAttemptRepository examAttemptRepository;
     private final ViolationLogRepository violationLogRepository;
 
+    @Autowired(required = false)
+    private CacheEvictionService cacheEvictionService;
+
+    private void evictStudentDashboardCache(UUID userId) {
+        if (cacheEvictionService != null) {
+            cacheEvictionService.evictStudentDashboard(userId);
+        }
+    }
+
     /**
-     * Backward-compatible overload persisting candidate answers and updating attempt status.
+     * Backward-compatible overload persisting candidate answers and updating
+     * attempt status.
      */
     @Transactional
     public void persistGradedAnswersAndStatus(
@@ -46,7 +61,8 @@ public class ExamPersistenceService {
     }
 
     /**
-     * Persists candidate answers and batches all buffered violation logs from Redis into PostgreSQL
+     * Persists candidate answers and batches all buffered violation logs from Redis
+     * into PostgreSQL
      * in a single, short-lived database transaction.
      *
      * @param attemptId      The target exam attempt identifier
@@ -70,11 +86,13 @@ public class ExamPersistenceService {
         log.debug("Opening short DB transaction to persist attemptId: {}, answers: {}, violations: {}",
                 attemptId, answers != null ? answers.size() : 0, violationLogs != null ? violationLogs.size() : 0);
 
-        // 1. Load managed ExamAttempt from DB within this short transaction (ensures version field is initialized)
+        // 1. Load managed ExamAttempt from DB within this short transaction (ensures
+        // version field is initialized)
         ExamAttempt attempt = examAttemptRepository.findById(attemptId)
                 .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
 
-        // Idempotency guard: never overwrite an already finalized/disqualified attempt on AMQP redelivery
+        // Idempotency guard: never overwrite an already finalized/disqualified attempt
+        // on AMQP redelivery
         if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
             log.info("[ExamPersistence] Skipping duplicate persistence for attempt {} with status {}",
                     attemptId, attempt.getStatus());
@@ -117,6 +135,9 @@ public class ExamPersistenceService {
         }
 
         examAttemptRepository.save(attempt);
+        if (attempt.getUser() != null) {
+            evictStudentDashboardCache(attempt.getUser().getId());
+        }
 
         log.info("Successfully persisted attempt ID: {} with status: {}, score: {}, violations: {}",
                 attemptId, finalStatus, totalScore, attempt.getViolationCount());

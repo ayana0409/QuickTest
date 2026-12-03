@@ -1,5 +1,6 @@
 package com.quicktest.modules.proctoring.service;
 
+import com.quicktest.config.CacheEvictionService;
 import com.quicktest.core.common.PageResponse;
 import com.quicktest.core.exception.AppException;
 import com.quicktest.core.exception.ResourceNotFoundException;
@@ -24,6 +25,8 @@ import com.quicktest.modules.session.service.ExamSubmissionProducer;
 import com.quicktest.modules.session.service.RedisExamSessionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -73,8 +76,17 @@ public class ProctoringServiceImpl implements ProctoringService {
     private final ProctoringQueryService proctoringQueryService;
     private final CandidateAccessGuard candidateAccessGuard;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private RedisProctoringService redisProctoringService;
+
+    @Autowired(required = false)
+    private CacheEvictionService cacheEvictionService;
+
+    private void evictStudentDashboardCache(UUID userId) {
+        if (cacheEvictionService != null) {
+            cacheEvictionService.evictStudentDashboard(userId);
+        }
+    }
 
     @Override
     @Transactional
@@ -274,6 +286,9 @@ public class ProctoringServiceImpl implements ProctoringService {
         attempt.setStatus(AttemptStatus.DISQUALIFIED);
         attempt.setViolationCount(violationCount);
         examAttemptRepository.save(attempt);
+        if (attempt.getUser() != null) {
+            evictStudentDashboardCache(attempt.getUser().getId());
+        }
 
         boolean lockAcquired = redisExamSessionService.acquireSubmissionLock(attemptId, 300L);
         if (!lockAcquired) {
@@ -338,7 +353,8 @@ public class ProctoringServiceImpl implements ProctoringService {
             List<AttemptMonitorResponse> filtered = hydrated.stream()
                     .filter(item -> status == null || item.getStatus() == status)
                     .filter(item -> {
-                        if (hasViolation == null) return true;
+                        if (hasViolation == null)
+                            return true;
                         int count = item.getViolationCount() != null ? item.getViolationCount() : 0;
                         return Boolean.TRUE.equals(hasViolation) ? count > 0 : count == 0;
                     })
@@ -434,7 +450,8 @@ public class ProctoringServiceImpl implements ProctoringService {
                 if (countObj != null) {
                     try {
                         effectiveViolationCount = Integer.parseInt(countObj.toString());
-                    } catch (NumberFormatException ignored) {}
+                    } catch (NumberFormatException ignored) {
+                    }
                 }
             }
 
@@ -620,6 +637,9 @@ public class ProctoringServiceImpl implements ProctoringService {
         violationLogRepository.save(disqualificationLog);
 
         examAttemptRepository.save(attempt);
+        if (attempt.getUser() != null) {
+            evictStudentDashboardCache(attempt.getUser().getId());
+        }
 
         // Synchronize disqualification flag to Redis in RAM
         String statusKey = String.format(KEY_ATTEMPT_STATUS, attemptId);
@@ -709,7 +729,8 @@ public class ProctoringServiceImpl implements ProctoringService {
         if (val != null) {
             try {
                 return Integer.parseInt(val);
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {
+            }
         }
         return examAttemptRepository.findById(attemptId)
                 .map(ExamAttempt::getViolationCount)
@@ -722,7 +743,8 @@ public class ProctoringServiceImpl implements ProctoringService {
         if (val != null) {
             try {
                 return Integer.parseInt(val);
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {
+            }
         }
         return attempt.getViolationCount() != null ? attempt.getViolationCount() : 0;
     }
@@ -734,8 +756,7 @@ public class ProctoringServiceImpl implements ProctoringService {
                 quickNotifyDispatcher.dispatchViolationAlert(
                         attempt.getId(),
                         attempt.getExam().getId(),
-                        alertMessage
-                );
+                        alertMessage);
             } catch (Exception ex) {
                 log.warn("Failed to dispatch alert to QuickNotify for attempt: {}", attempt.getId(), ex);
             }
@@ -752,8 +773,7 @@ public class ProctoringServiceImpl implements ProctoringService {
                 messagingTemplate.convertAndSendToUser(
                         attempt.getUser().getUsername(),
                         "/queue/proctoring/alert",
-                        alertMessage
-                );
+                        alertMessage);
             }
         } catch (Exception ex) {
             log.error("Failed to dispatch WebSocket alert to candidate attempt: {}", attempt.getId(), ex);
@@ -784,8 +804,7 @@ public class ProctoringServiceImpl implements ProctoringService {
                 "realtimeWsUrl", wsUrl,
                 "token", token,
                 "wsUrl", wsUrl,
-                "topic", "exam_monitor_" + examId
-        );
+                "topic", "exam_monitor_" + examId);
     }
 
     private void verifyExamOwnership(Exam exam, User currentTeacher) {

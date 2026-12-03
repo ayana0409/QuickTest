@@ -1,5 +1,6 @@
 package com.quicktest.modules.session.service;
 
+import com.quicktest.config.CacheEvictionService;
 import com.quicktest.core.exception.AppException;
 import com.quicktest.core.exception.AttemptLimitExceededException;
 import com.quicktest.core.exception.ExamClosedException;
@@ -22,6 +23,8 @@ import com.quicktest.modules.session.repository.ExamAttemptRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -53,8 +56,17 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     private final SimpMessagingTemplate messagingTemplate;
     private final CandidateAccessGuard candidateAccessGuard;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private QuickNotifyDispatcherService quickNotifyDispatcherService;
+
+    @Autowired(required = false)
+    private CacheEvictionService cacheEvictionService;
+
+    private void evictStudentDashboardCache(UUID userId) {
+        if (cacheEvictionService != null) {
+            cacheEvictionService.evictStudentDashboard(userId);
+        }
+    }
 
     @Override
     @Transactional
@@ -149,6 +161,9 @@ public class ExamSessionServiceImpl implements ExamSessionService {
             }
 
             ExamAttempt savedAttempt = examAttemptRepository.save(attempt);
+            if (currentUser != null) {
+                evictStudentDashboardCache(currentUser.getId());
+            }
             log.info("Successfully started exam attempt ID: {} for exam ID: {}", savedAttempt.getId(), exam.getId());
             bindSessionLockIfPresent(savedAttempt, servletRequest);
 
@@ -314,6 +329,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                     .build();
 
             examSubmissionProducer.sendSubmissionMessage(message);
+            evictStudentDashboardCache(attempt.getUser() != null ? attempt.getUser().getId() : null);
 
             // 5. Return immediate HTTP 202 Accepted response without holding DB connections
             return SubmitAcceptedResponse.builder()
@@ -454,8 +470,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                         "EXAM_CLOSED",
                         "AUTO_SUBMIT",
                         reason,
-                        "Đề thi đã kết thúc. Toàn bộ bài làm đang được hệ thống tự động thu."
-                );
+                        "Đề thi đã kết thúc. Toàn bộ bài làm đang được hệ thống tự động thu.");
             } catch (Exception ex) {
                 log.warn("Failed to dispatch QuickNotify lifecycle event for examId: {}", examId, ex);
             }
@@ -539,6 +554,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                     .build();
 
             examSubmissionProducer.sendSubmissionMessage(message);
+            evictStudentDashboardCache(attempt.getUser() != null ? attempt.getUser().getId() : null);
 
         } catch (Exception ex) {
             log.error("Failed to auto-submit attemptId: {}", attemptId, ex);

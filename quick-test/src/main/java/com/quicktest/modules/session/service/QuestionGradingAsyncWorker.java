@@ -1,11 +1,13 @@
 package com.quicktest.modules.session.service;
 
+import com.quicktest.config.CacheEvictionService;
 import com.quicktest.core.exception.GeminiAllSlotsExhaustedException;
 import com.quicktest.core.service.AiMetricsRedisService;
 import com.quicktest.core.service.GeminiGradingService;
 import com.quicktest.core.service.GeminiRotationService;
 import com.quicktest.core.service.UserAiTaskConcurrencyLimiter;
 import com.quicktest.core.util.GeminiTokenEstimator;
+import com.quicktest.modules.assessment.ai.service.TeacherAiTaskService;
 import com.quicktest.modules.assessment.entity.Question;
 import com.quicktest.modules.assessment.repository.QuestionRepository;
 import com.quicktest.modules.session.dto.AiBatchGradingResultDto;
@@ -19,6 +21,8 @@ import com.quicktest.modules.session.entity.GradingStatus;
 import com.quicktest.modules.session.repository.CandidateAnswerRepository;
 import com.quicktest.modules.session.repository.ExamAttemptRepository;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
@@ -53,7 +57,7 @@ public class QuestionGradingAsyncWorker {
     private final AiMetricsRedisService aiMetricsRedisService;
     private final TransactionTemplate transactionTemplate;
     private final StringRedisTemplate stringRedisTemplate;
-    private final com.quicktest.modules.assessment.ai.service.TeacherAiTaskService teacherAiTaskService;
+    private final TeacherAiTaskService teacherAiTaskService;
     private final UserAiTaskConcurrencyLimiter concurrencyLimiter;
 
     public QuestionGradingAsyncWorker(
@@ -66,7 +70,7 @@ public class QuestionGradingAsyncWorker {
             AiMetricsRedisService aiMetricsRedisService,
             PlatformTransactionManager transactionManager,
             StringRedisTemplate stringRedisTemplate,
-            com.quicktest.modules.assessment.ai.service.TeacherAiTaskService teacherAiTaskService,
+            TeacherAiTaskService teacherAiTaskService,
             UserAiTaskConcurrencyLimiter concurrencyLimiter) {
         this.questionRepository = questionRepository;
         this.candidateAnswerRepository = candidateAnswerRepository;
@@ -91,8 +95,8 @@ public class QuestionGradingAsyncWorker {
         executeAiGradingAsync(jobId, examId, null, questionToAnswerIdsMap, batchSize);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private org.springframework.cache.CacheManager cacheManager;
+    @Autowired(required = false)
+    private CacheEvictionService cacheEvictionService;
 
     /**
      * Executes AI evaluation for questions and candidate answers sequentially in the background.
@@ -113,8 +117,7 @@ public class QuestionGradingAsyncWorker {
             boolean cancelled = false;
             boolean abortedByError = false;
 
-            outerLoop:
-            for (Map.Entry<UUID, List<UUID>> entry : questionToAnswerIdsMap.entrySet()) {
+            outerLoop: for (Map.Entry<UUID, List<UUID>> entry : questionToAnswerIdsMap.entrySet()) {
                 if (teacherAiTaskService != null && teacherAiTaskService.isTaskCancelled(jobId)) {
                     cancelled = true;
                     break;
@@ -124,11 +127,13 @@ public class QuestionGradingAsyncWorker {
                 List<UUID> answerIds = entry.getValue();
 
                 Question question = questionRepository.findByIdWithOptionsAndExam(questionId).orElse(null);
-                if (question == null) continue;
+                if (question == null)
+                    continue;
 
                 // Fetch all candidate answers for this question
                 List<CandidateAnswer> allAnswers = candidateAnswerRepository.findAllById(answerIds);
-                if (allAnswers.isEmpty()) continue;
+                if (allAnswers.isEmpty())
+                    continue;
 
                 int cursor = 0;
                 while (cursor < allAnswers.size()) {
@@ -196,14 +201,16 @@ public class QuestionGradingAsyncWorker {
                             abortedByError = true;
                             break outerLoop;
                         } catch (Exception retryEx) {
-                            log.error("[BACKGROUND WORKER] Retry after 62s cooldown also failed for question ID {}: {}. Retaining remaining answers as PENDING_MANUAL.",
+                            log.error(
+                                    "[BACKGROUND WORKER] Retry after 62s cooldown also failed for question ID {}: {}. Retaining remaining answers as PENDING_MANUAL.",
                                     questionId, retryEx.getMessage(), retryEx);
                             abortedByError = true;
                             break outerLoop;
                         }
 
                     } catch (Exception e) {
-                        log.error("[BACKGROUND WORKER] AI grading stopped due to Google Gemini service error for question ID {}: {}. Retaining remaining answers as PENDING_MANUAL.",
+                        log.error(
+                                "[BACKGROUND WORKER] AI grading stopped due to Google Gemini service error for question ID {}: {}. Retaining remaining answers as PENDING_MANUAL.",
                                 questionId, e.getMessage(), e);
                         abortedByError = true;
                         break outerLoop;
@@ -278,8 +285,8 @@ public class QuestionGradingAsyncWorker {
      * Maps evaluation scores and feedback from Gemini to candidate answers and saves updates.
      */
     private void processBatchResults(AiBatchGradingResultDto resultDto,
-                                    List<CandidateAnswer> batchAnswers,
-                                    Set<UUID> affectedAttemptIds) {
+            List<CandidateAnswer> batchAnswers,
+            Set<UUID> affectedAttemptIds) {
         Map<String, AiSingleGradeDto> resultMap = new HashMap<>();
         if (resultDto.getResults() != null) {
             for (AiSingleGradeDto item : resultDto.getResults()) {
@@ -318,7 +325,8 @@ public class QuestionGradingAsyncWorker {
 
         for (UUID attemptId : attemptIds) {
             ExamAttempt attempt = examAttemptRepository.findByIdWithExamAndUser(attemptId).orElse(null);
-            if (attempt == null) continue;
+            if (attempt == null)
+                continue;
 
             // Preserve DISQUALIFIED status and score; never restore a disqualified attempt to SUBMITTED
             if (attempt.getStatus() == AttemptStatus.DISQUALIFIED) {
@@ -354,7 +362,8 @@ public class QuestionGradingAsyncWorker {
                 String candidateName = !isGuest
                         ? attempt.getUser().getFullName()
                         : (attempt.getGuestName() != null && !attempt.getGuestName().isBlank()
-                                ? attempt.getGuestName().trim() : "Guest Candidate");
+                                ? attempt.getGuestName().trim()
+                                : "Guest Candidate");
 
                 String message;
                 if (!showResults) {
@@ -395,35 +404,19 @@ public class QuestionGradingAsyncWorker {
     }
 
     private void evictDashboardCachesAfterGrading(UUID teacherId, Set<UUID> attemptIds) {
-        if (cacheManager == null) {
+        if (cacheEvictionService == null) {
             return;
         }
-        try {
-            org.springframework.cache.Cache gradingStats = cacheManager.getCache(com.quicktest.config.CacheConfig.CACHE_GRADING_STATS);
-            if (gradingStats != null) {
-                gradingStats.clear();
+        cacheEvictionService.clearGradingStats();
+        cacheEvictionService.evictAdminDashboard();
+        cacheEvictionService.evictTeacherDashboard(teacherId);
+        if (attemptIds != null) {
+            for (UUID attemptId : attemptIds) {
+                examAttemptRepository.findByIdWithExamAndUser(attemptId)
+                        .map(ExamAttempt::getUser)
+                        .map(com.quicktest.modules.iam.entity.User::getId)
+                        .ifPresent(cacheEvictionService::evictStudentDashboard);
             }
-            org.springframework.cache.Cache adminDash = cacheManager.getCache(com.quicktest.config.CacheConfig.CACHE_ADMIN_DASHBOARD);
-            if (adminDash != null) {
-                adminDash.evict("global");
-            }
-            if (teacherId != null) {
-                org.springframework.cache.Cache teacherDash = cacheManager.getCache(com.quicktest.config.CacheConfig.CACHE_TEACHER_DASHBOARD);
-                if (teacherDash != null) {
-                    teacherDash.evict(teacherId);
-                }
-            }
-            org.springframework.cache.Cache studentDash = cacheManager.getCache(com.quicktest.config.CacheConfig.CACHE_STUDENT_DASHBOARD);
-            if (studentDash != null && attemptIds != null) {
-                for (UUID attemptId : attemptIds) {
-                    examAttemptRepository.findByIdWithExamAndUser(attemptId)
-                            .map(ExamAttempt::getUser)
-                            .map(com.quicktest.modules.iam.entity.User::getId)
-                            .ifPresent(studentDash::evict);
-                }
-            }
-        } catch (Exception ex) {
-            log.warn("[BACKGROUND WORKER] Failed to evict dashboard caches after grading: {}", ex.getMessage());
         }
     }
 }

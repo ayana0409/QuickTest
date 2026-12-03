@@ -1,6 +1,7 @@
 package com.quicktest.modules.session.service;
 
 import com.quicktest.config.CacheConfig;
+import com.quicktest.config.CacheEvictionService;
 import com.quicktest.core.common.PageResponse;
 import com.quicktest.core.exception.AppException;
 import com.quicktest.core.exception.ResourceNotFoundException;
@@ -21,6 +22,8 @@ import com.quicktest.modules.session.repository.CandidateAnswerRepository;
 import com.quicktest.modules.session.repository.ExamAttemptRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.data.domain.Page;
@@ -50,6 +53,15 @@ public class TeacherGradingServiceImpl implements TeacherGradingService {
     private final ExamAttemptRepository examAttemptRepository;
     private final CandidateAnswerRepository candidateAnswerRepository;
     private final RedisExamSessionService redisExamSessionService;
+
+    @Autowired(required = false)
+    private CacheEvictionService cacheEvictionService;
+
+    private void evictStudentDashboardCache(UUID userId) {
+        if (cacheEvictionService != null) {
+            cacheEvictionService.evictStudentDashboard(userId);
+        }
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -259,6 +271,9 @@ public class TeacherGradingServiceImpl implements TeacherGradingService {
         }
 
         examAttemptRepository.save(attempt);
+        if (attempt.getUser() != null) {
+            evictStudentDashboardCache(attempt.getUser().getId());
+        }
 
         // Synchronize updated result with Redis Cache, respecting showResultsToStudents
         boolean showResults = attempt.getExam() == null
@@ -291,7 +306,7 @@ public class TeacherGradingServiceImpl implements TeacherGradingService {
                 .message(resultMessage)
                 .build();
         redisExamSessionService.cacheSubmissionResult(attempt.getId(), cachedResult, 1440L);
-        redisExamSessionService.cacheAttemptMetadata(attempt.getId(), com.quicktest.modules.session.dto.AttemptMetadataDto.builder()
+        redisExamSessionService.cacheAttemptMetadata(attempt.getId(), AttemptMetadataDto.builder()
                 .attemptId(attempt.getId())
                 .examId(attempt.getExam() != null ? attempt.getExam().getId() : null)
                 .userId(attempt.getUser() != null ? attempt.getUser().getId() : null)
