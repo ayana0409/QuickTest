@@ -1,24 +1,18 @@
 'use client';
 
-import React, { useEffect, useState, useRef, useCallback, use } from 'react';
-import { useRouter } from 'next/navigation';
+import { use } from 'react';
 import {
   RefreshCw,
   ChevronLeft,
   ChevronRight,
   Send,
   Maximize2,
-  ShieldAlert,
-  AlertTriangle,
-  X,
   ListChecks,
 } from 'lucide-react';
-import { useExamStore, type CandidateAnswerState } from '@/stores/examStore';
-import { candidateSessionService } from '@/services/candidateSession.service';
+import { isUUID, useExamRunnerSession } from '@/hooks/useExamRunnerSession';
 import { ProctoringShield } from '@/components/exam/ProctoringShield';
 import { CameraProctoringMonitor } from '@/components/exam/CameraProctoringMonitor';
-import { stopAllAppWebcams } from '@/lib/webcamManager';
-import { exitFullscreenSafely, isExitingFullscreenSafely } from '@/lib/fullscreenManager';
+import { exitFullscreenSafely } from '@/lib/fullscreenManager';
 import { ExamTopBar } from '@/components/exam/ExamTopBar';
 import { QuestionNavigator } from '@/components/exam/QuestionNavigator';
 import { QuestionCard } from '@/components/exam/QuestionCard';
@@ -26,52 +20,11 @@ import { ExamWarningModal } from '@/components/exam/ExamWarningModal';
 import { ExamDisqualifiedOverlay } from '@/components/exam/ExamDisqualifiedOverlay';
 import { SubmitConfirmModal } from '@/components/exam/SubmitConfirmModal';
 import { GuestInfoModal } from '@/components/exam/GuestInfoModal';
-import toast from 'react-hot-toast';
-import type { ExamPaper, QuestionInPaper } from '@/types/exam';
-import type {
-  ViolationType,
-  ViolationAlertResponse,
-  ProctoringSettings,
-} from '@/types/proctoring';
-import { DEFAULT_PROCTORING_SETTINGS } from '@/types/proctoring';
-import type { SaveAnswerRequest } from '@/types/candidateAnswer';
+import type { QuestionInPaper } from '@/types/exam';
 
 interface ExamRunnerPageProps {
   params: Promise<{ attemptId: string }>;
 }
-
-const isUUID = (str: string) =>
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
-
-const normalizeAnswers = (
-  rawSavedAnswers?: Record<string, any>
-): Record<string, CandidateAnswerState> => {
-  if (!rawSavedAnswers || typeof rawSavedAnswers !== 'object') return {};
-
-  const normalized: Record<string, CandidateAnswerState> = {};
-  for (const [key, val] of Object.entries(rawSavedAnswers)) {
-    if (!val) continue;
-
-    const qId = String(val.questionId || key);
-    const selectedOptionIds = Array.isArray(val.selectedOptionIds)
-      ? val.selectedOptionIds.map((id: any) => String(id))
-      : val.selectedOptionIds instanceof Set
-      ? Array.from(val.selectedOptionIds).map((id: any) => String(id))
-      : [];
-
-    const textAnswer = typeof val.textAnswer === 'string' ? val.textAnswer : '';
-
-    const item: CandidateAnswerState = {
-      selectedOptionIds,
-      textAnswer,
-    };
-
-    normalized[qId] = item;
-    normalized[qId.toLowerCase()] = item;
-    normalized[key.toLowerCase()] = item;
-  }
-  return normalized;
-};
 
 /**
  * Exam Runner Page:
@@ -82,10 +35,9 @@ const normalizeAnswers = (
 export default function ExamRunnerPage({ params }: ExamRunnerPageProps) {
   const resolvedParams = use(params);
   const attemptId = resolvedParams.attemptId;
-  const router = useRouter();
 
-  // Zustand Store
   const {
+    router,
     examPaper,
     currentQuestionIndex,
     remainingSeconds,
@@ -95,635 +47,47 @@ export default function ExamRunnerPage({ params }: ExamRunnerPageProps) {
     isSubmitting,
     violationCount,
     isDisqualified,
-    initExam,
-    loadSavedAnswers,
     setCurrentQuestionIndex,
     nextQuestion,
     prevQuestion,
-    updateOptionAnswer,
-    updateTextAnswer,
-    decrementTimer,
-    setSaving,
-    markSaved,
-    setSubmitting,
-    recordViolation,
-  } = useExamStore();
-
-  // Local Component States
-  const [isLoadingPaper, setIsLoadingPaper] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [showFullscreenPrompt, setShowFullscreenPrompt] = useState(false);
-  const [showMobileNav, setShowMobileNav] = useState(false);
-
-  // Guest Candidate Prompt State
-  const [showGuestModal, setShowGuestModal] = useState(false);
-  const [isStartingGuestExam, setIsStartingGuestExam] = useState(false);
-
-  // Warning & Confirmation Modals
-  const [warningModalOpen, setWarningModalOpen] = useState(false);
-  const [warningMessage, setWarningMessage] = useState<string>('');
-  const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
-  const [hasSubmitted, setHasSubmitted] = useState(false);
-  const isSubmissionStartedRef = useRef(false);
-
-  // Camera Proctoring Gate State: Candidate must pass camera verification before proctoring & timer start
-  const [isCameraReady, setIsCameraReady] = useState(false);
-
-  // Proctoring Settings State (controlled dynamically by teacher/exam configuration)
-  const [proctoringSettings, setProctoringSettings] = useState<ProctoringSettings>({
-    ...DEFAULT_PROCTORING_SETTINGS,
-    enabled: false,
-  });
-
-  // Sync proctoring settings with exam paper configuration
-  useEffect(() => {
-    if (examPaper) {
-      const isEnabled = Boolean(examPaper.isProctoringEnabled);
-      setProctoringSettings((prev) => ({
-        ...prev,
-        enabled: isEnabled,
-      }));
-    }
-  }, [examPaper?.isProctoringEnabled]);
-
-  // Debounce Auto-Save Ref
-  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSavePayloadRef = useRef<SaveAnswerRequest | null>(null);
-
-  // Guest Info Confirmation Handler
-  const handleGuestInfoConfirm = async (name: string, identifier: string) => {
-    setIsStartingGuestExam(true);
-    try {
-      if (!isUUID(attemptId)) {
-        const paper = await candidateSessionService.startExam({
-          accessCode: attemptId.toUpperCase(),
-          guestName: name,
-          guestIdentifier: identifier,
-        });
-        setShowGuestModal(false);
-        if (paper && paper.attemptId) {
-          initExam(paper);
-          if (typeof window !== 'undefined') {
-            window.history.replaceState(null, '', `/exam/${paper.attemptId}`);
-          }
-          try {
-            const resumeData = await candidateSessionService.resumeSession(paper.attemptId);
-            const activePaper = resumeData.paper || resumeData.examPaper || paper;
-            initExam(activePaper);
-            const redisAnswers = normalizeAnswers(resumeData.savedAnswers);
-            loadSavedAnswers(redisAnswers);
-          } catch {
-            // Paper already initialized
-          }
-        }
-      } else {
-        const response = await candidateSessionService.resumeSession(attemptId);
-        setShowGuestModal(false);
-        const paper = response.paper || response.examPaper;
-        if (paper) {
-          initExam(paper);
-          const redisAnswers = normalizeAnswers(response.savedAnswers);
-          loadSavedAnswers(redisAnswers);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to initialize guest exam session:', err);
-    } finally {
-      setIsStartingGuestExam(false);
-    }
-  };
-
-  // 1. Fetch Exam Paper & Resume Session
-  useEffect(() => {
-    let isMounted = true;
-
-    const loadExamSession = async () => {
-      setIsLoadingPaper(true);
-      setLoadError(null);
-
-      try {
-        if (!isUUID(attemptId)) {
-          // If attemptId is actually an access code (e.g. 'gp8w9d')
-          const token =
-            typeof window !== 'undefined'
-              ? localStorage.getItem('token') || localStorage.getItem('accessToken')
-              : null;
-          const guestName =
-            typeof window !== 'undefined'
-              ? localStorage.getItem('quicktest_guest_name')
-              : null;
-          const guestId =
-            typeof window !== 'undefined'
-              ? localStorage.getItem('quicktest_guest_id')
-              : null;
-
-          // If candidate is unauthenticated and hasn't entered guest info yet, prompt modal
-          if (!token && (!guestName || !guestId)) {
-            setIsLoadingPaper(false);
-            setShowGuestModal(true);
-            return;
-          }
-
-          const paper = await candidateSessionService.startExam({
-            accessCode: attemptId.toUpperCase(),
-            guestName: !token ? (guestName || undefined) : undefined,
-            guestIdentifier: !token ? (guestId || undefined) : undefined,
-          });
-          if (!isMounted) return;
-
-          if (paper && paper.attemptId) {
-            // Also fetch saved answers from Redis for this attempt!
-            try {
-              const resumeData = await candidateSessionService.resumeSession(paper.attemptId);
-              const activePaper = resumeData.paper || resumeData.examPaper || paper;
-              initExam(activePaper);
-
-              const redisAnswers = normalizeAnswers(resumeData.savedAnswers);
-              // Merge local backup if any
-              const localBackupStr =
-                typeof window !== 'undefined'
-                  ? localStorage.getItem(`quicktest_exam_answers_${paper.attemptId}`)
-                  : null;
-              const localBackup = localBackupStr ? JSON.parse(localBackupStr) : {};
-              const merged = { ...localBackup, ...redisAnswers };
-
-              console.log('[ExamRunner] Restored answers from Redis / Cache:', merged);
-              loadSavedAnswers(merged);
-            } catch {
-              initExam(paper);
-            }
-
-            if (typeof window !== 'undefined') {
-              window.history.replaceState(null, '', `/exam/${paper.attemptId}`);
-            }
-          } else {
-            throw new Error('Không thể khởi tạo bài làm với mã này.');
-          }
-        } else {
-          // Valid UUID attemptId
-          const response = await candidateSessionService.resumeSession(attemptId);
-          if (!isMounted) return;
-
-          const paper = response.paper || response.examPaper;
-          if (paper) {
-            initExam(paper);
-
-            const redisAnswers = normalizeAnswers(response.savedAnswers);
-            const localBackupStr =
-              typeof window !== 'undefined'
-                ? localStorage.getItem(`quicktest_exam_answers_${attemptId}`)
-                : null;
-            const localBackup = localBackupStr ? JSON.parse(localBackupStr) : {};
-            const merged = { ...localBackup, ...redisAnswers };
-
-            console.log('[ExamRunner] Restored answers from Redis / Cache:', merged);
-            loadSavedAnswers(merged);
-          } else {
-            throw new Error('Không tìm thấy dữ liệu câu hỏi cho phiên làm bài này.');
-          }
-        }
-      } catch (err: unknown) {
-        console.error('Failed to load exam session:', err);
-        if (!isMounted) return;
-
-        const axiosErr = err as { response?: { status?: number; data?: { message?: string } }; message?: string };
-        const backendMessage = axiosErr?.response?.data?.message;
-        const statusCode = axiosErr?.response?.status;
-
-        if (isUUID(attemptId) && statusCode === 400 && backendMessage?.toLowerCase().includes('not in progress')) {
-          router.replace(`/exam/${attemptId}/result`);
-          return;
-        }
-
-        setLoadError(
-          backendMessage ||
-            axiosErr?.message ||
-            'Không thể tải phiên làm bài. Phiên thi có thể đã kết thúc hoặc không hợp lệ.'
-        );
-      } finally {
-        if (isMounted) {
-          setIsLoadingPaper(false);
-          // Never trigger initial fullscreen popup prompt.
-          // Fullscreen is automatically and mandatorily engaged upon exam entry.
-          setShowFullscreenPrompt(false);
-        }
-      }
-    };
-
-    loadExamSession();
-
-    return () => {
-      isMounted = false;
-      if (autoSaveTimerRef.current) {
-        clearTimeout(autoSaveTimerRef.current);
-      }
-    };
-  }, [attemptId, initExam, loadSavedAnswers]);
-
-  const isCameraRequired = Boolean(
-    examPaper?.isProctoringEnabled && examPaper?.isCameraProctoringEnabled
-  );
-
-  // Exam is actively in-progress ONLY when:
-  // 1. Paper is loaded
-  // 2. Not disqualified
-  // 3. Not submitting (submission in progress or finalized)
-  // 4. Guest re-auth modal is closed
-  // 5. Camera gate is passed (if camera proctoring enabled)
-  const isExamActive =
-    !isLoadingPaper &&
-    !isDisqualified &&
-    !isSubmitting &&
-    !hasSubmitted &&
-    !showGuestModal &&
-    (!isCameraRequired || isCameraReady);
-
-  // Instantly terminate all active webcam hardware tracks on the page to turn off the physical camera LED
-  const stopAllWebcamHardwareTracks = () => {
-    try {
-      stopAllAppWebcams();
-      if (typeof document !== 'undefined') {
-        const videoElements = document.querySelectorAll('video');
-        videoElements.forEach((vid) => {
-          try {
-            vid.pause();
-            if (vid.srcObject && vid.srcObject instanceof MediaStream) {
-              vid.srcObject.getTracks().forEach((track) => {
-                track.stop();
-                track.enabled = false;
-              });
-              vid.srcObject = null;
-            }
-          } catch {}
-        });
-      }
-    } catch (err) {
-      console.warn('[ExamRunner] Error stopping camera tracks:', err);
-    }
-  };
-
-  // Stop camera tracks and exit fullscreen on component unmount
-  useEffect(() => {
-    return () => {
-      stopAllWebcamHardwareTracks();
-      exitFullscreenSafely().catch(() => {});
-    };
-  }, []);
-
-  // When candidate is disqualified, instantly cut camera hardware and exit fullscreen
-  useEffect(() => {
-    if (isDisqualified) {
-      stopAllWebcamHardwareTracks();
-      exitFullscreenSafely().catch(() => {});
-    }
-  }, [isDisqualified]);
-
-  // 2. Fullscreen Change Tracker & Mandatory Enforcement (During active exam)
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const activeFs = Boolean(document.fullscreenElement);
-      setIsFullscreen(activeFs);
-
-      // If candidate is already in fullscreen, NEVER prompt!
-      if (activeFs) {
-        setShowFullscreenPrompt(false);
-        return;
-      }
-
-      // If exit fullscreen was intentional (programmatic submission or cleanup), NEVER prompt!
-      if (isExitingFullscreenSafely() || isSubmitting) {
-        setShowFullscreenPrompt(false);
-        return;
-      }
-
-      // ONLY prompt if candidate deliberately exited fullscreen while exam is actively running!
-      if (
-        proctoringSettings.enabled &&
-        proctoringSettings.detectFullscreenExit &&
-        !isDisqualified &&
-        !isSubmitting &&
-        isExamActive
-      ) {
-        setShowFullscreenPrompt(true);
-      }
-    };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, [
-    proctoringSettings.enabled,
-    proctoringSettings.detectFullscreenExit,
-    isDisqualified,
+    isLoadingPaper,
+    loadError,
+    isFullscreen,
+    showFullscreenPrompt,
+    setShowFullscreenPrompt,
+    showMobileNav,
+    setShowMobileNav,
+    showGuestModal,
+    isStartingGuestExam,
+    warningModalOpen,
+    setWarningModalOpen,
+    warningMessage,
+    isSubmitModalOpen,
+    setIsSubmitModalOpen,
+    hasSubmitted,
+    setIsCameraReady,
+    proctoringSettings,
+    isCameraRequired,
     isExamActive,
-  ]);
+    handleGuestInfoConfirm,
+    handleEnterFullscreen,
+    handleToggleFullscreen,
+    handleAutoSubmitOnExpire,
+    handleExamClosed,
+    handleOptionSelect,
+    handleTextChange,
+    handleClientViolation,
+    handleServerAlert,
+    handleCameraViolation,
+    handleOpenSubmitModal,
+    handleConfirmSubmit,
+  } = useExamRunnerSession(attemptId);
 
-  // Seamlessly ensure fullscreen on candidate interaction if proctoring is enabled
-  const ensureFullscreenIfProctoring = useCallback(() => {
-    if (
-      proctoringSettings.enabled &&
-      typeof document !== 'undefined' &&
-      !document.fullscreenElement &&
-      typeof document.documentElement?.requestFullscreen === 'function'
-    ) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    }
-  }, [proctoringSettings.enabled]);
 
-  const handleEnterFullscreen = async () => {
-    try {
-      if (
-        typeof document !== 'undefined' &&
-        !document.fullscreenElement &&
-        typeof document.documentElement?.requestFullscreen === 'function'
-      ) {
-        await document.documentElement.requestFullscreen();
-      }
-    } catch (err) {
-      console.warn('Fullscreen request denied by user/browser:', err);
-    } finally {
-      setShowFullscreenPrompt(false);
-    }
-  };
 
-  const handleToggleFullscreen = async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch (err) {
-      console.warn('Error toggling fullscreen:', err);
-    }
-  };
 
-  // 3. Countdown Timer (1 second interval) - only ticks down when exam is actively running
-  useEffect(() => {
-    if (!isExamActive || remainingSeconds <= 0) return;
 
-    const timerId = setInterval(() => {
-      decrementTimer();
-    }, 1000);
 
-    return () => clearInterval(timerId);
-  }, [isExamActive, remainingSeconds, decrementTimer]);
-
-  // Shared terminal submission transition: lock proctoring/camera UI first before stopping hardware tracks
-  const submitAndNavigate = useCallback(async () => {
-    if (isSubmissionStartedRef.current || isDisqualified) return;
-    isSubmissionStartedRef.current = true;
-
-    // Terminate camera gate and proctoring overlays BEFORE stopping webcam tracks or exiting fullscreen
-    setHasSubmitted(true);
-    setSubmitting(true);
-    setIsSubmitModalOpen(false);
-    setWarningModalOpen(false);
-    setShowFullscreenPrompt(false);
-
-    // Yield to let React unmount CameraProctoringMonitor & proctoring overlays before sweeping hardware tracks
-    await exitFullscreenSafely();
-    stopAllWebcamHardwareTracks();
-
-    const activeAttemptId = examPaper?.attemptId || attemptId;
-
-    if (autoSaveTimerRef.current) {
-      clearTimeout(autoSaveTimerRef.current);
-      autoSaveTimerRef.current = null;
-    }
-
-    if (pendingSavePayloadRef.current) {
-      try {
-        await candidateSessionService.autoSaveAnswer(
-          activeAttemptId,
-          pendingSavePayloadRef.current
-        );
-      } catch {
-        // Continue with submission regardless
-      }
-      pendingSavePayloadRef.current = null;
-    }
-
-    try {
-      await candidateSessionService.submitExam(activeAttemptId);
-    } catch (err) {
-      console.error('Submit exam error:', err);
-    }
-    router.push(`/exam/${activeAttemptId}/result`);
-  }, [attemptId, examPaper?.attemptId, isDisqualified, router, setSubmitting]);
-
-  // 4. Auto-submit when countdown hits zero
-  const handleAutoSubmitOnExpire = useCallback(async () => {
-    await submitAndNavigate();
-  }, [submitAndNavigate]);
-
-  // 4b. Real-time auto-submit when exam is closed by teacher/admin or background scheduler
-  const handleExamClosed = useCallback(
-    async (reasonMessage?: string) => {
-      if (isSubmissionStartedRef.current || isSubmitting || isDisqualified) return;
-      toast.error(
-        reasonMessage || 'Phiên làm bài đã kết thúc! Hệ thống đang tự động nộp bài...',
-        { id: 'exam-closed-toast', duration: 4000, icon: '🛑' }
-      );
-      await submitAndNavigate();
-    },
-    [isDisqualified, isSubmitting, submitAndNavigate]
-  );
-
-  // 5. Debounced Auto-Save Mechanism (800ms responsive debounce)
-  const scheduleAutoSave = useCallback(
-    (payload: SaveAnswerRequest) => {
-      pendingSavePayloadRef.current = payload;
-      setSaving(true);
-
-      if (autoSaveTimerRef.current) {
-        clearTimeout(autoSaveTimerRef.current);
-      }
-
-      autoSaveTimerRef.current = setTimeout(async () => {
-        if (!pendingSavePayloadRef.current) return;
-
-        const activeAttemptId = examPaper?.attemptId || attemptId;
-        try {
-          await candidateSessionService.autoSaveAnswer(
-            activeAttemptId,
-            pendingSavePayloadRef.current
-          );
-          markSaved();
-        } catch (err: any) {
-          console.warn('[AutoSave] Failed to save answer payload silently:', err);
-          setSaving(false);
-          const status = err?.response?.status;
-          const errorMsg = err?.response?.data?.message || err?.message || '';
-          if (
-            status === 409 ||
-            (typeof errorMsg === 'string' && errorMsg.includes('SESSION_EVICTED'))
-          ) {
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new CustomEvent('quicktest:session-evicted', {
-                  detail: {
-                    message:
-                      typeof errorMsg === 'string'
-                        ? errorMsg.replace('SESSION_EVICTED:', '').trim()
-                        : undefined,
-                  },
-                })
-              );
-            }
-          } else if (
-            typeof errorMsg === 'string' &&
-            (errorMsg.toLowerCase().includes('closed') ||
-              errorMsg.toLowerCase().includes('đã đóng') ||
-              errorMsg.toLowerCase().includes('kết thúc'))
-          ) {
-            handleExamClosed('Phiên làm bài đã kết thúc! Hệ thống đang tự động nộp bài...');
-          } else if (
-            typeof errorMsg === 'string' &&
-            (errorMsg.toLowerCase().includes('disqualified') ||
-              errorMsg.toLowerCase().includes('đình chỉ'))
-          ) {
-            recordViolation(999, true);
-          }
-        }
-      }, 800);
-    },
-    [attemptId, examPaper, setSaving, markSaved, handleExamClosed]
-  );
-
-  // Sync answers state to localStorage backup
-  useEffect(() => {
-    const activeAttemptId = examPaper?.attemptId || attemptId;
-    if (activeAttemptId && Object.keys(answers).length > 0) {
-      try {
-        localStorage.setItem(
-          `quicktest_exam_answers_${activeAttemptId}`,
-          JSON.stringify(answers)
-        );
-      } catch {
-        // Ignored
-      }
-    }
-  }, [answers, attemptId, examPaper?.attemptId]);
-
-  // Flush pending save immediately on page exit or tab switch
-  useEffect(() => {
-    const handleExit = () => {
-      if (pendingSavePayloadRef.current) {
-        const activeAttemptId = examPaper?.attemptId || attemptId;
-        candidateSessionService
-          .autoSaveAnswer(activeAttemptId, pendingSavePayloadRef.current)
-          .catch(() => {});
-        pendingSavePayloadRef.current = null;
-      }
-    };
-
-    window.addEventListener('pagehide', handleExit);
-    window.addEventListener('beforeunload', handleExit);
-
-    return () => {
-      handleExit();
-      window.removeEventListener('pagehide', handleExit);
-      window.removeEventListener('beforeunload', handleExit);
-    };
-  }, [attemptId, examPaper?.attemptId]);
-
-  // Question Answer Handlers
-  const handleOptionSelect = (optionId: string, isMultiple: boolean) => {
-    if (!examPaper) return;
-    ensureFullscreenIfProctoring();
-    const currentQuestion = examPaper.questions[currentQuestionIndex];
-    if (!currentQuestion) return;
-
-    updateOptionAnswer(currentQuestion.id, optionId, isMultiple);
-
-    // Prepare updated selected IDs for auto-save
-    const existing = answers[currentQuestion.id]?.selectedOptionIds || [];
-    let updated: string[] = [];
-    if (isMultiple) {
-      updated = existing.includes(optionId)
-        ? existing.filter((id) => id !== optionId)
-        : [...existing, optionId];
-    } else {
-      updated = [optionId];
-    }
-
-    scheduleAutoSave({
-      questionId: currentQuestion.id,
-      selectedOptionIds: updated,
-    });
-  };
-
-  const handleTextChange = (text: string) => {
-    if (!examPaper) return;
-    ensureFullscreenIfProctoring();
-    const currentQuestion = examPaper.questions[currentQuestionIndex];
-    if (!currentQuestion) return;
-
-    updateTextAnswer(currentQuestion.id, text);
-
-    scheduleAutoSave({
-      questionId: currentQuestion.id,
-      textAnswer: text,
-    });
-  };
-
-  // 6. Proctoring Violation & Alert Handlers
-  const handleClientViolation = (type: ViolationType, description: string) => {
-    // Suppress intrusive popup modal for multi-screen (handled by persistent top banner only)
-    if (type === 'MULTI_SCREEN_DETECTED') {
-      return;
-    }
-
-    // Show warning modal on any client-side detected attempt
-    setWarningMessage(description);
-    setWarningModalOpen(true);
-  };
-
-  const handleCameraViolation = async (
-    type: ViolationType,
-    description: string,
-    evidenceUrl?: string
-  ) => {
-    const activeAttemptId = examPaper?.attemptId || attemptId;
-    try {
-      const alert = await candidateSessionService.reportViolation(activeAttemptId, {
-        violationType: type,
-        description,
-        evidenceUrl,
-      });
-      if (alert) {
-        handleServerAlert(alert);
-      } else {
-        handleClientViolation(type, description);
-      }
-    } catch (err) {
-      console.error('[ExamRunner] Failed to report camera violation:', err);
-      handleClientViolation(type, description);
-    }
-  };
-
-  const handleServerAlert = (alert: ViolationAlertResponse) => {
-    recordViolation(alert.violationCount, alert.disqualified);
-
-    if (alert.disqualified) {
-      setWarningModalOpen(false);
-    } else if (alert.violationType !== 'MULTI_SCREEN_DETECTED') {
-      setWarningMessage(alert.message || 'Cảnh báo gián đoạn quá trình làm bài.');
-      setWarningModalOpen(true);
-    }
-  };
-
-  // 7. Manual Submit Flow
-  const handleOpenSubmitModal = () => {
-    setIsSubmitModalOpen(true);
-  };
-
-  const handleConfirmSubmit = async () => {
-    await submitAndNavigate();
-  };
 
   // 8. Loading & Error Views
   if (loadError) {
