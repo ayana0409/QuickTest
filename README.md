@@ -47,9 +47,10 @@ QuickTest Workspace
 |:---|:---|
 | **Backend** | Java 21, Spring Boot 3.4.3, Spring Security 6 (Stateless JWT), Spring Data JPA, Hibernate, WebSocket / STOMP |
 | **Frontend** | Next.js 16 (App Router), TypeScript, Tailwind CSS v4, Zustand, Axios |
-| **Database & Cache**| PostgreSQL 16 (Relational DB, B-Tree / GIN Indexes), Redis 7 (Token Blacklist, Sliding Window Rate Limit, Distributed Lock, Heartbeats) |
+| **Database & Cache**| PostgreSQL 16 (Relational DB, B-Tree / GIN Indexes, **Flyway Migrations**), Redis 7 (Token Blacklist, Sliding Window Rate Limit, Distributed Lock, Auto-save Metadata 0–1 DB Query) |
 | **AI Integration** | Google Gemini API (1.5 Flash, 2.0 Flash Lite, 1.5 Pro) qua Dynamic Rotation Pool |
-| **Object Storage** | Cloudinary API (Lưu trữ hình ảnh câu hỏi & phương án) |
+| **Object Storage** | Cloudinary API (**Signed Direct Upload** từ trình duyệt cho ảnh câu hỏi, đáp án & bằng chứng viễn trắc) |
+| **512MB RAM Tuning** | Apache POI `SXSSFWorkbook(100)` streaming Excel, PDFBox temp-file stream cache, JVM tuned (`-Xmx160m`) |
 | **API Testing** | Bruno Test Collection (`bruno/`) |
 
 ---

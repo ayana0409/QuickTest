@@ -34,8 +34,10 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant T as Teacher
+    participant T as Teacher (Frontend)
     participant E as ExamController
+    participant M as TeacherMediaController
+    participant CL as Cloudinary
     participant Q as QuestionController
     participant DB as PostgreSQL
     
@@ -44,10 +46,20 @@ sequenceDiagram
     E->>DB: Lưu Exam (Status: DRAFT)
     E-->>T: 201 Created (ExamDetailResponse)
     
-    alt Thêm câu hỏi thủ công
-        T->>Q: POST /api/teacher/exams/{id}/questions (QuestionRequest)
+    alt Thêm câu hỏi có ảnh (Signed Direct Upload)
+        Note over T: Nén ảnh client-side (<= 3MB, tối đa 3 luồng song song)
+        T->>M: POST /api/teacher/media/upload-signature?folderType=questions|options
+        M-->>T: 200 OK (cloudName, apiKey, timestamp, signature, folder, transformation)
+        T->>CL: POST /v1_1/{cloudName}/image/upload (Direct Browser Upload)
+        CL-->>T: 200 OK (secure_url, public_id)
+        T->>Q: POST /api/teacher/exams/{id}/questions (JSON kèm imageUrl & imagePublicId)
+        Note right of Q: Kiểm tra whitelist https://res.cloudinary.com/{cloudName}/image/upload/
         Q->>DB: Lưu Question & AnswerOptions
-        Q-->>T: 201 Created (QuestionDetailResponse)
+        Q-->>T: 201 Created (QuestionResponse)
+    else Thêm câu hỏi chỉ có văn bản
+        T->>Q: POST /api/teacher/exams/{id}/questions (QuestionCreateRequest)
+        Q->>DB: Lưu Question & AnswerOptions
+        Q-->>T: 201 Created (QuestionResponse)
     else Import từ Question Bank (Đề thi cũ)
         T->>Q: GET /api/teacher/question-bank?search=...
         Q->>DB: Tìm kiếm các Question đã tạo
