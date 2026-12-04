@@ -18,6 +18,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellRangeAddress;
+import org.apache.poi.xssf.streaming.SXSSFSheet;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.apache.poi.xssf.usermodel.DefaultIndexedColorMap;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
@@ -130,11 +132,13 @@ public class ExamExportServiceImpl implements ExamExportService {
             AttemptStatus statusFilter,
             String searchFilter) {
 
-        try (XSSFWorkbook workbook = new XSSFWorkbook();
+        try (SXSSFWorkbook sxssfWorkbook = new SXSSFWorkbook(100);
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-
-            Sheet sheet = workbook.createSheet("Danh Sách Phiên Thi");
-            sheet.setDisplayGridlines(true);
+            try {
+                XSSFWorkbook workbook = sxssfWorkbook.getXSSFWorkbook();
+                SXSSFSheet sheet = sxssfWorkbook.createSheet("Danh Sách Phiên Thi");
+                sheet.trackAllColumnsForAutoSizing();
+                sheet.setDisplayGridlines(true);
 
             // Palette colors
             byte[] primaryIndigo = new byte[]{(byte) 79, (byte) 70, (byte) 229}; // #4F46E5
@@ -431,8 +435,11 @@ public class ExamExportServiceImpl implements ExamExportService {
                 }
             }
 
-            workbook.write(out);
+            sxssfWorkbook.write(out);
             return out.toByteArray();
+            } finally {
+                sxssfWorkbook.dispose();
+            }
 
         } catch (IOException e) {
             log.error("Failed to generate Excel workbook for examId: {}", exam.getId(), e);
@@ -575,12 +582,13 @@ public class ExamExportServiceImpl implements ExamExportService {
             List<Question> questions,
             Map<UUID, CandidateAnswer> answerMap) {
 
-        try (XSSFWorkbook workbook = new XSSFWorkbook();
+        try (SXSSFWorkbook sxssfWorkbook = new SXSSFWorkbook(100);
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-
-            String candidateName = resolveCandidateName(attempt);
-            Sheet sheet = workbook.createSheet("Chi Tiet Bai Lam");
-            sheet.setDisplayGridlines(true);
+            try {
+                XSSFWorkbook workbook = sxssfWorkbook.getXSSFWorkbook();
+                String candidateName = resolveCandidateName(attempt);
+                Sheet sheet = sxssfWorkbook.createSheet("Chi Tiet Bai Lam");
+                sheet.setDisplayGridlines(true);
 
             // Palette colors
             byte[] primaryIndigo = new byte[]{(byte) 79, (byte) 70, (byte) 229}; // #4F46E5
@@ -912,8 +920,11 @@ public class ExamExportServiceImpl implements ExamExportService {
             sheet.setColumnWidth(8, 5200);  // Trạng thái chấm
             sheet.setColumnWidth(9, 13000); // Nhận xét giáo viên
 
-            workbook.write(out);
+            sxssfWorkbook.write(out);
             return out.toByteArray();
+            } finally {
+                sxssfWorkbook.dispose();
+            }
 
         } catch (IOException e) {
             log.error("Failed to generate Single Attempt Excel workbook for attemptId: {}", attempt.getId(), e);
