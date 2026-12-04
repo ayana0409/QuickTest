@@ -53,18 +53,19 @@ EXPOSE 8080
 # JVM Tuning for Render Free Tier (<= 512MB RAM, 0.1 vCPU):
 # 1. -XX:+UseContainerSupport: Accurately respect cgroup RAM limits (512MB).
 # 2. -Xms48m -Xmx160m: Lean heap (Spring Boot 3 peak heap is ~80MB, leaves RAM for Metaspace).
-# 3. -XX:MaxMetaspaceSize=192m: Ample headroom for Spring Boot 3 + Hibernate + Jackson + RabbitMQ classes.
-# 4. -XX:CompressedClassSpaceSize=64m: Bounds compressed class space to preserve native RAM.
-# 5. -XX:ReservedCodeCacheSize=40m: Bounds JIT code cache for C1 compiler.
-# 6. -Xss256k: 256KB per-thread stack (saves ~25MB with 25 Tomcat threads).
-# 7. -XX:+UseSerialGC: Minimalist single-threaded GC (<3MB overhead vs 60MB+ G1GC).
-# 8. -XX:TieredStopAtLevel=1: C1 JIT compiler only (slashes boot CPU time & saves ~30MB).
-# 9. -Djava.security.egd=file:/dev/./urandom: Fast non-blocking entropy generation.
-# 10. -Dspring.main.lazy-initialization=true: On-demand bean init, cuts boot time by 50%.
-# 11. -Dspring.jmx.enabled=false & -Dspring.jpa.hibernate.ddl-auto=none: Avoids remote schema scan.
-# 12. -XX:+ExitOnOutOfMemoryError: Immediate restart on OOM to prevent zombie state.
+# 3. -XX:MaxMetaspaceSize=160m: Bounds Metaspace for Spring Boot 3 + Hibernate + Jackson + RabbitMQ.
+# 4. -XX:CompressedClassSpaceSize=48m: Bounds compressed class space to preserve native RAM.
+# 5. -XX:ReservedCodeCacheSize=32m: Bounds JIT code cache for C1 compiler.
+# 6. -XX:MaxDirectMemorySize=32m: Caps NIO/Netty direct buffers well within 512MB container limit.
+# 7. -Xss256k: 256KB per-thread stack (saves ~25MB with 25 Tomcat threads).
+# 8. -XX:+UseSerialGC: Minimalist single-threaded GC (<3MB overhead vs 60MB+ G1GC).
+# 9. -XX:TieredStopAtLevel=1: C1 JIT compiler only (slashes boot CPU time & saves ~30MB).
+# 10. -Djava.security.egd=file:/dev/./urandom: Fast non-blocking entropy generation.
+# 11. -Dspring.main.lazy-initialization=true: On-demand bean init, cuts boot time by 50%.
+# 12. -Dspring.jmx.enabled=false & -Dspring.jpa.hibernate.ddl-auto=none: Avoids remote schema scan.
+# 13. -XX:+ExitOnOutOfMemoryError: Immediate restart on OOM to prevent zombie state.
 # -----------------------------------------------------------------------------
-ENV JAVA_OPTS="-XX:+UseContainerSupport -Xms48m -Xmx160m -XX:MaxMetaspaceSize=192m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=40m -Xss256k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Djava.security.egd=file:/dev/./urandom -Dspring.main.lazy-initialization=true -Dspring.jmx.enabled=false -Dspring.jpa.hibernate.ddl-auto=none -XX:+ExitOnOutOfMemoryError"
+ENV JAVA_OPTS="-XX:+UseContainerSupport -Xms48m -Xmx160m -XX:MaxMetaspaceSize=160m -XX:CompressedClassSpaceSize=48m -XX:ReservedCodeCacheSize=32m -XX:MaxDirectMemorySize=32m -Xss256k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Djava.security.egd=file:/dev/./urandom -Dspring.main.lazy-initialization=true -Dspring.jmx.enabled=false -Dspring.jpa.hibernate.ddl-auto=none -XX:+ExitOnOutOfMemoryError"
 
 # Container Healthcheck (Respects Render dynamic $PORT or defaults to 8080)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
