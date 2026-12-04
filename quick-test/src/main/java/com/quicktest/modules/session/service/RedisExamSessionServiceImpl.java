@@ -222,4 +222,32 @@ public class RedisExamSessionServiceImpl implements RedisExamSessionService {
     private String buildStartLockKey(UUID examId, String candidateKey) {
         return EXAM_KEY_PREFIX + "start-lock:" + examId + ":" + candidateKey;
     }
+
+    @Override
+    public void markExamClosed(UUID examId, long ttlMinutes) {
+        if (examId == null) {
+            return;
+        }
+        redisTemplate.opsForValue().set(buildExamClosedKey(examId), "1", Duration.ofMinutes(ttlMinutes));
+    }
+
+    @Override
+    public boolean isExamMarkedClosed(UUID examId) {
+        if (examId == null) {
+            return false;
+        }
+        return Boolean.TRUE.equals(redisTemplate.hasKey(buildExamClosedKey(examId)));
+    }
+
+    @Override
+    public void clearExamClosedFlag(UUID examId) {
+        if (examId == null) {
+            return;
+        }
+        redisTemplate.delete(buildExamClosedKey(examId));
+    }
+
+    private String buildExamClosedKey(UUID examId) {
+        return EXAM_KEY_PREFIX + examId + ":closed";
+    }
 }

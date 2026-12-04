@@ -303,6 +303,9 @@ public class ExamServiceImpl implements ExamService {
         exam.setStatus(ExamStatus.PUBLISHED);
         Exam publishedExam = examRepository.save(exam);
         evictGradingKeySafely(examId);
+        if (redisExamSessionService != null) {
+            redisExamSessionService.clearExamClosedFlag(examId);
+        }
 
         List<QuestionResponse> questions = fetchQuestionsWithOptions(examId);
         return ExamDetailResponse.fromEntityWithQuestions(publishedExam, questions);
@@ -392,6 +395,9 @@ public class ExamServiceImpl implements ExamService {
         exam.setStatus(ExamStatus.PUBLISHED);
         Exam republishedExam = examRepository.save(exam);
         evictGradingKeySafely(examId);
+        if (redisExamSessionService != null) {
+            redisExamSessionService.clearExamClosedFlag(examId);
+        }
         log.info("Exam ID: {} successfully republished", examId);
 
         List<QuestionResponse> questions = fetchQuestionsWithOptions(examId);

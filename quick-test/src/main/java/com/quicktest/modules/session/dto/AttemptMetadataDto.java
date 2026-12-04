@@ -32,4 +32,5 @@ public class AttemptMetadataDto implements Serializable {
     private LocalDateTime expireAt;
 
     private AttemptStatus status;
+    private Integer durationMinutes;
 }

@@ -90,4 +90,19 @@ public interface RedisExamSessionService {
      * Retrieve cached attempt metadata. Returns null on cache miss.
      */
     AttemptMetadataDto getAttemptMetadata(UUID attemptId);
+
+    /**
+     * Mark an exam as closed in Redis so hot-path saveDraft can reject immediately without DB queries.
+     */
+    void markExamClosed(UUID examId, long ttlMinutes);
+
+    /**
+     * Check whether an exam is marked closed in Redis.
+     */
+    boolean isExamMarkedClosed(UUID examId);
+
+    /**
+     * Clear the closed flag in Redis when an exam is published or republished.
+     */
+    void clearExamClosedFlag(UUID examId);
 }
