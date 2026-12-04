@@ -3,6 +3,8 @@ package com.quicktest.core.notify;
 import com.quicktest.modules.proctoring.dto.ViolationAlertMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -37,6 +39,7 @@ public class QuickNotifyDispatcherService {
     @Value("${quicknotify.api-key:${QUICKNOTIFY_API_KEY:}}")
     private String quickNotifyApiKey;
 
+    @Qualifier("quickNotifyRestTemplate")
     private final RestTemplate restTemplate;
 
     /**
@@ -141,7 +144,8 @@ public class QuickNotifyDispatcherService {
             teacherData.put("attemptId", attemptId.toString());
             teacherData.put("examId", examId.toString());
             teacherData.put("newIpAddress", newIpAddress);
-            teacherData.put("message", String.format("Thí sinh bài thi %s vừa chuyển sang làm bài trên thiết bị hoặc trình duyệt khác (IP: %s)", attemptId, newIpAddress));
+            teacherData.put("message",
+                    String.format("Thí sinh bài thi %s vừa chuyển sang làm bài trên thiết bị hoặc trình duyệt khác (IP: %s)", attemptId, newIpAddress));
 
             sendNotifyEnvelope("exam_monitor_" + examId, "normal", teacherData);
         }
@@ -164,8 +168,7 @@ public class QuickNotifyDispatcherService {
             envelope.put("target", Map.of("user_id", targetUserId));
             envelope.put("content", Map.of(
                     "type", CONTENT_TYPE_RAW,
-                    "data", contentData
-            ));
+                    "data", contentData));
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
@@ -183,4 +186,3 @@ public class QuickNotifyDispatcherService {
         }
     }
 }
-

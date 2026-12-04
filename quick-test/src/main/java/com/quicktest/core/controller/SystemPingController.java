@@ -8,7 +8,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.lang.management.ManagementFactory;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -25,49 +24,31 @@ public class SystemPingController {
     @Value("${spring.application.name:quick-test}")
     private String applicationName;
 
-    @Value("${app.version:1.0.0}")
-    private String appVersion;
-
     /**
      * Unified root and ping endpoint supporting JSON for API probes and HTML for
-     * browser visits.
+     * browser visits without exposing internal JVM/memory telemetry publicly.
      */
     @GetMapping(value = { "/", "/ping", "/api/ping" })
     public ResponseEntity<?> ping(
             @RequestHeader(value = HttpHeaders.ACCEPT, defaultValue = "*/*") String acceptHeader) {
-        long uptimeSeconds = ManagementFactory.getRuntimeMXBean().getUptime() / 1000;
-        long totalMemoryMb = Runtime.getRuntime().totalMemory() / (1024 * 1024);
-        long freeMemoryMb = Runtime.getRuntime().freeMemory() / (1024 * 1024);
-        long usedMemoryMb = totalMemoryMb - freeMemoryMb;
-
         if (acceptHeader != null && acceptHeader.contains(MediaType.TEXT_HTML_VALUE)) {
-            String html = generateStatusHtml(uptimeSeconds, usedMemoryMb, totalMemoryMb);
             return ResponseEntity.ok()
                     .contentType(MediaType.TEXT_HTML)
-                    .body(html);
+                    .body(generateStatusHtml());
         }
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("status", "UP");
-        response.put("message", "QuickTest Backend is Live & Healthy");
         response.put("service", applicationName);
-        response.put("version", appVersion);
-        response.put("uptimeSeconds", uptimeSeconds);
-        response.put("usedMemoryMb", usedMemoryMb);
         response.put("timestamp", Instant.now().toString());
 
         return ResponseEntity.ok(response);
     }
 
     /**
-     * Generates a sleek, high-end dark mode operational status page for direct
-     * browser visits.
+     * Generates a minimal dark-mode operational status page for browser visits.
      */
-    private String generateStatusHtml(long uptimeSeconds, long usedMemoryMb, long totalMemoryMb) {
-        long hours = uptimeSeconds / 3600;
-        long minutes = (uptimeSeconds % 3600) / 60;
-        long seconds = uptimeSeconds % 60;
-        String uptimeStr = String.format("%02dh %02dm %02ds", hours, minutes, seconds);
+    private String generateStatusHtml() {
 
         return """
                 <!DOCTYPE html>
@@ -282,16 +263,8 @@ public class SystemPingController {
                         </div>
                         <div class="grid-stats">
                             <div class="stat-card">
-                                <div class="stat-label">JVM Uptime</div>
-                                <div class="stat-value">{{UPTIME}}</div>
-                            </div>
-                            <div class="stat-card">
-                                <div class="stat-label">RAM Usage</div>
-                                <div class="stat-value">{{RAM_USAGE}}</div>
-                            </div>
-                            <div class="stat-card">
-                                <div class="stat-label">Java Version</div>
-                                <div class="stat-value">JDK 21 (Temurin)</div>
+                                <div class="stat-label">Service Status</div>
+                                <div class="stat-value">UP &amp; Healthy</div>
                             </div>
                             <div class="stat-card">
                                 <div class="stat-label">Protocol</div>
@@ -299,7 +272,6 @@ public class SystemPingController {
                             </div>
                         </div>
                         <div class="links">
-                            <a href="/swagger-ui/index.html" class="btn btn-primary" target="_blank">📖 Swagger UI</a>
                             <a href="/api/ping" class="btn btn-accent">⚡ JSON Ping Probe</a>
                         </div>
                         <div class="footer">
@@ -308,8 +280,6 @@ public class SystemPingController {
                     </div>
                 </body>
                 </html>
-                """
-                .replace("{{UPTIME}}", uptimeStr)
-                .replace("{{RAM_USAGE}}", usedMemoryMb + "MB / " + totalMemoryMb + "MB");
+                """;
     }
 }

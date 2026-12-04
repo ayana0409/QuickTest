@@ -104,8 +104,8 @@ public class AsyncConfig {
      * Dedicated RestTemplate bean with tight timeouts for fire-and-forget outbound
      * HTTP calls.
      */
-    @Bean
-    public RestTemplate restTemplate() {
+    @Bean(name = "quickNotifyRestTemplate")
+    public RestTemplate quickNotifyRestTemplate() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(java.time.Duration.ofSeconds(1));
         factory.setReadTimeout(java.time.Duration.ofSeconds(2));

@@ -186,12 +186,6 @@ public class SecurityConfig {
                         .requestMatchers("/api/session/**").permitAll()
                         .requestMatchers("/api/public/**").permitAll()
                         .requestMatchers("/ws-exam", "/ws-exam/**").permitAll()
-                        // Public Swagger / OpenAPI documentation
-                        .requestMatchers(
-                                "/v3/api-docs/**",
-                                "/swagger-ui/**",
-                                "/swagger-ui.html"
-                        ).permitAll()
                         // Admin-only endpoints
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         // Teacher endpoints (accessible by TEACHER or ADMIN)
