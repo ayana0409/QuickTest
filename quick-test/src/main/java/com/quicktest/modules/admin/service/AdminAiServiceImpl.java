@@ -4,22 +4,31 @@ import com.quicktest.core.exception.ResourceNotFoundException;
 import com.quicktest.core.logging.AuditLog;
 import com.quicktest.core.service.AiMetricsRedisService;
 import com.quicktest.core.service.GeminiRotationService;
+import com.quicktest.core.service.UserAiTaskConcurrencyLimiter;
 import com.quicktest.modules.admin.dto.*;
 import com.quicktest.modules.admin.entity.AiApiKey;
 import com.quicktest.modules.admin.entity.AiModelConfigEntity;
 import com.quicktest.modules.admin.repository.AiApiKeyRepository;
 import com.quicktest.modules.admin.repository.AiModelConfigRepository;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -196,9 +205,13 @@ public class AdminAiServiceImpl implements AdminAiService {
         this.lastReloadedAt = Instant.now().toString();
     }
 
+    @Autowired(required = false)
+    private UserAiTaskConcurrencyLimiter userAiTaskConcurrencyLimiter;
+
     @Override
     public void cancelJob(String jobId) {
-        if (jobId == null || jobId.isBlank()) return;
+        if (jobId == null || jobId.isBlank())
+            return;
         List<AiBackgroundJobDto> jobs = aiMetricsRedisService.getActiveJobs();
         for (AiBackgroundJobDto job : jobs) {
             if (jobId.equalsIgnoreCase(job.getJobId())) {
@@ -210,7 +223,35 @@ public class AdminAiServiceImpl implements AdminAiService {
             }
         }
         aiMetricsRedisService.removeActiveJob(jobId);
+        if (userAiTaskConcurrencyLimiter != null) {
+            userAiTaskConcurrencyLimiter.releaseJobFromAnyUser(jobId);
+        }
+        markTaskCancelledInRedis(jobId);
         log.info("[AdminAi] Cancelled/removed background job ID: {}", jobId);
+    }
+
+    private void markTaskCancelledInRedis(String jobId) {
+        try {
+            String taskKey = "ai:task:" + jobId;
+            String raw = stringRedisTemplate.opsForValue().get(taskKey);
+            if (raw != null && raw.contains("\"status\"")) {
+                String updated = raw.replaceFirst("\"status\"\\s*:\\s*\"[^\"]*\"", "\"status\":\"CANCELLED\"");
+                stringRedisTemplate.opsForValue().set(taskKey, updated, Duration.ofHours(24));
+            }
+        } catch (Exception ex) {
+            log.debug("[AdminAi] Could not update task status to CANCELLED for job {}: {}", jobId, ex.getMessage());
+        }
+    }
+
+    private Set<String> scanUserLockKeys() {
+        Set<String> keys = new HashSet<>();
+        ScanOptions scanOptions = ScanOptions.scanOptions().match("ai:lock:user:*").count(100).build();
+        try (Cursor<String> cursor = stringRedisTemplate.scan(scanOptions)) {
+            while (cursor.hasNext()) {
+                keys.add(cursor.next());
+            }
+        }
+        return keys;
     }
 
     @Override
@@ -223,8 +264,8 @@ public class AdminAiServiceImpl implements AdminAiService {
             aiMetricsRedisService.removeActiveJob(job.getJobId());
         }
         try {
-            java.util.Set<String> userLocks = stringRedisTemplate.keys("ai:lock:user:*");
-            if (userLocks != null && !userLocks.isEmpty()) {
+            Set<String> userLocks = scanUserLockKeys();
+            if (!userLocks.isEmpty()) {
                 stringRedisTemplate.delete(userLocks);
                 log.info("[AdminAi] Cleared {} orphan user lock(s).", userLocks.size());
             }
@@ -250,8 +291,8 @@ public class AdminAiServiceImpl implements AdminAiService {
                 log.info("[AI STARTUP CLEANUP] Successfully cleared orphan background jobs and released locks.");
             } else {
                 // Ensure no stale user locks persist across server restarts
-                java.util.Set<String> userLocks = stringRedisTemplate.keys("ai:lock:user:*");
-                if (userLocks != null && !userLocks.isEmpty()) {
+                Set<String> userLocks = scanUserLockKeys();
+                if (!userLocks.isEmpty()) {
                     stringRedisTemplate.delete(userLocks);
                     log.info("[AI STARTUP CLEANUP] Cleared {} lingering user AI lock(s) on reboot.", userLocks.size());
                 }
