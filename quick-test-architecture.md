@@ -33,7 +33,7 @@
   - **Storage:** Cloudinary — upload ảnh câu hỏi & đáp án theo cơ chế **Signed Direct Upload** (trình duyệt tải thẳng kèm `transformation=c_limit,w_1920,h_1920,q_auto`, Backend whitelist URL theo `https://res.cloudinary.com/{cloudName}/image/upload/`).
   - **Export & 512MB RAM Tuning:** Xuất bảng điểm Excel bằng **Apache POI `SXSSFWorkbook(100)`** (`dispose()` dọn file tạm) và cô lập RabbitMQ media queue ở `prefetch=1, concurrency=1`.
   - **Logging:** Centralized Audit Logging (`system_logs`, ghi nhận IP, User Agent, Execution Time).
-  - **Frontend:** Next.js 16 (App Router) + TypeScript + Tailwind CSS v4 + Zustand + Axios + STOMP.js + Lucide Icons.
+  - **Frontend:** Next.js 16 (App Router) + TypeScript + Tailwind CSS v4 + Zustand + Axios + STOMP.js + Lucide Icons; tổ chức theo mô hình phân tách logic & giao diện với Custom Hooks (`src/hooks/`) và Sub-components theo vai trò (`src/components/{student,teacher,admin}/`).
 
 ---
 

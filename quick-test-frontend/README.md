@@ -116,13 +116,16 @@ quick-test-frontend/
 │   │   ├── page.tsx                # Landing Page công khai & cổng nhập mã thi nhanh
 │   │   └── globals.css             # Tailwind CSS v4 directives & theme styles
 │   ├── components/                 # Các thành phần giao diện tái sử dụng
-│   │   ├── admin/                  # Components quản trị AI, logs, user, health
+│   │   ├── admin/                  # Components quản trị (users, media, logs, ai, moderation)
 │   │   ├── auth/                   # Form đăng nhập, đăng ký
 │   │   ├── common/                 # Button, Modal, Card, Input, Loading, Pagination
 │   │   ├── exam/                   # Phòng thi: QuestionCard, CountdownTimer, ProctoringShield, AI Modal
 │   │   ├── grading/                # Biểu ghi chấm thi, Question-Centric Grader, AI Grading Trigger
 │   │   ├── layout/                 # Navbar, Sidebar, Footer, UserMenu
-│   │   └── proctoring/             # Bảng giám sát học sinh, cảnh báo vi phạm
+│   │   ├── proctoring/             # Bảng giám sát học sinh, cảnh báo vi phạm
+│   │   ├── student/                # Components dashboard học sinh (KPI, biểu đồ, danh sách bài thi)
+│   │   └── teacher/                # Components giáo viên (exams, editor, ai-tasks, proctoring)
+│   ├── hooks/                      # Custom Hooks tách biệt state, polling & API logic theo trang
 │   ├── lib/                        # Thư viện tiện ích
 │   │   ├── api.ts                  # Cấu hình Axios Client & Interceptor tự động gán Token
 │   │   ├── utils.ts                # Hàm định dạng thời gian, tính điểm, ghép class (clsx/twMerge)
