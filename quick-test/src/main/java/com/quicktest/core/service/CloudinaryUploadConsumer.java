@@ -40,7 +40,10 @@ public class CloudinaryUploadConsumer {
      * @param message task metadata containing file bytes, target folder, and entity IDs
      */
     @AuditLog(module = "WORKER_MEDIA_UPLOAD", action = "UPLOAD_IMAGE", logParams = false)
-    @RabbitListener(queues = RabbitMQConfig.MEDIA_UPLOAD_QUEUE)
+    @RabbitListener(
+            queues = RabbitMQConfig.MEDIA_UPLOAD_QUEUE,
+            containerFactory = "mediaUploadListenerContainerFactory"
+    )
     public void processMediaUpload(MediaUploadTaskMessage message) {
         String batchId = message.getBatchId();
         String filename = message.getOriginalFilename() != null ? message.getOriginalFilename() : "file";
