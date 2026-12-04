@@ -139,6 +139,19 @@ export interface MediaUploadResponse {
 }
 
 /**
+ * Signed upload parameters returned by the backend for direct browser-to-Cloudinary uploads.
+ */
+export interface TeacherMediaSignatureResponse {
+  cloudName: string;
+  apiKey: string;
+  timestamp: number;
+  signature: string;
+  folder: string;
+  allowedFormats: string;
+  transformation: string;
+}
+
+/**
  * Status tracking response for asynchronous batch media processing.
  */
 export interface BatchUploadStatusResponse {
