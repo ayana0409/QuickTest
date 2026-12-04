@@ -307,7 +307,7 @@ export const examService = {
     const response = await apiClient.post<ApiResponse<TeacherMediaSignatureResponse>>(
       '/teacher/media/upload-signature',
       null,
-      { params: { folderType } }
+      { params: { folderType }, showSuccessToast: false }
     );
     return response.data.data;
   },
