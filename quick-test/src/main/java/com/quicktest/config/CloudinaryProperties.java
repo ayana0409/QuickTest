@@ -21,17 +21,17 @@ public class CloudinaryProperties {
     /**
      * Cloudinary cloud name.
      */
-    private String cloudName = "xxx";
+    private String cloudName = "";
 
     /**
      * Cloudinary API key.
      */
-    private String apiKey = "xxx";
+    private String apiKey = "";
 
     /**
      * Cloudinary API secret.
      */
-    private String apiSecret = "xxx";
+    private String apiSecret = "";
 
     /**
      * Storage folder and path configurations.
@@ -62,9 +62,17 @@ public class CloudinaryProperties {
         private String optionFolder = "quick-test/options";
 
         /**
-         * Base URL for Cloudinary images.
+         * Optional override base URL for Cloudinary images; resolved dynamically from cloudName if blank.
          */
-        private String imageBaseUrl = "https://res.cloudinary.com/rg1alnza/image/upload/quick-test/questions/";
+        private String imageBaseUrl = "";
+    }
+
+    public String getEffectiveImageBaseUrl() {
+        if (storage.getImageBaseUrl() != null && !storage.getImageBaseUrl().isBlank()) {
+            return storage.getImageBaseUrl();
+        }
+        String folder = storage.getQuestionFolder() != null ? storage.getQuestionFolder() : "quick-test/questions";
+        return String.format("https://res.cloudinary.com/%s/image/upload/%s/", cloudName, folder);
     }
 
     @Getter

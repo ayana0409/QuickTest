@@ -164,6 +164,8 @@ public class ExamSessionServiceImpl implements ExamSessionService {
             if (currentUser != null) {
                 evictStudentDashboardCache(currentUser.getId());
             }
+            long metaTtl = (exam.getDurationMinutes() != null ? exam.getDurationMinutes() : 120) + 120L;
+            cacheAttemptMetadataSnapshot(savedAttempt, metaTtl);
             log.info("Successfully started exam attempt ID: {} for exam ID: {}", savedAttempt.getId(), exam.getId());
             bindSessionLockIfPresent(savedAttempt, servletRequest);
 
@@ -189,6 +191,33 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                     HttpStatus.CONFLICT);
         }
 
+        // Fast-path: validate against cached AttemptMetadataDto in Redis (0 DB queries)
+        AttemptMetadataDto cachedMeta = redisExamSessionService.getAttemptMetadata(attemptId);
+        if (cachedMeta != null) {
+            UUID currentUserId = currentUser != null ? currentUser.getId() : null;
+            candidateAccessGuard.verifyAttemptOwnership(
+                    cachedMeta.getUserId(), cachedMeta.getGuestIdentifier(), currentUserId, guestIdentifier);
+
+            if (cachedMeta.getStatus() != AttemptStatus.IN_PROGRESS
+                    || redisExamSessionService.isSubmissionLocked(attemptId)) {
+                throw new AppException(
+                        "Exam attempt is already submitted or being graded (Status: " + cachedMeta.getStatus() + ")");
+            }
+
+            if (redisExamSessionService.isExamMarkedClosed(cachedMeta.getExamId())) {
+                throw new ExamClosedException("Exam is closed. Answers can no longer be saved.");
+            }
+
+            if (cachedMeta.getExpireAt() != null
+                    && LocalDateTime.now().isAfter(cachedMeta.getExpireAt().plusSeconds(GRACE_PERIOD_SECONDS))) {
+                throw new SessionExpiredException("Exam duration has expired. Answers can no longer be saved.");
+            }
+
+            long ttlMinutes = (cachedMeta.getDurationMinutes() != null ? cachedMeta.getDurationMinutes() : 120) + 30L;
+            redisExamSessionService.saveDraftAnswer(attemptId, request.getQuestionId(), request, ttlMinutes);
+            return;
+        }
+
         ExamAttempt attempt = examAttemptRepository.findByIdWithExam(attemptId)
                 .orElseThrow(() -> new ResourceNotFoundException("ExamAttempt", "id", attemptId));
 
@@ -208,6 +237,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
         }
 
         long ttlMinutes = attempt.getExam().getDurationMinutes() + 30L;
+        cacheAttemptMetadataSnapshot(attempt, ttlMinutes + 90L);
         redisExamSessionService.saveDraftAnswer(attemptId, request.getQuestionId(), request, ttlMinutes);
     }
 
@@ -238,6 +268,10 @@ public class ExamSessionServiceImpl implements ExamSessionService {
         }
 
         bindSessionLockIfPresent(attempt, servletRequest);
+
+        long metaTtl = (attempt.getExam() != null && attempt.getExam().getDurationMinutes() != null
+                ? attempt.getExam().getDurationMinutes() : 120) + 120L;
+        cacheAttemptMetadataSnapshot(attempt, metaTtl);
 
         ExamPaperResponse paper = buildMaskedPaper(attempt, attempt.getExam());
         Map<UUID, SaveAnswerRequest> draftAnswers = redisExamSessionService.getDraftAnswers(attemptId);
@@ -430,6 +464,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     @Override
     public void autoSubmitActiveAttemptsForExam(UUID examId, String reason) {
         log.info("Auto-submitting all active in-progress attempts for examId: {}, reason: {}", examId, reason);
+        redisExamSessionService.markExamClosed(examId, 240L);
 
         // 1. Broadcast single exam-level closed event via WebSocket immediately before
         // processing attempts!
@@ -718,6 +753,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                     .guestIdentifier(attempt.getGuestIdentifier())
                     .expireAt(attempt.getExpireAt())
                     .status(attempt.getStatus())
+                    .durationMinutes(attempt.getExam() != null ? attempt.getExam().getDurationMinutes() : null)
                     .build();
             redisExamSessionService.cacheAttemptMetadata(attempt.getId(), metadata, ttlMinutes);
         } catch (Exception ex) {

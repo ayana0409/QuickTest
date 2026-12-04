@@ -71,17 +71,18 @@ Tất cả các API đều bọc dữ liệu trả về trong cấu trúc chuẩ
 | 17 | | `PATCH` | `/api/teacher/exams/{id}/republish` | `TEACHER` | Mở lại đề thi đã đóng (cập nhật hạn chót, chuyển sang PUBLISHED) |
 | 18 | | `POST` | `/api/teacher/exams/{id}/duplicate` | `TEACHER` | Nhân bản đề thi sang bản nháp mới (bất đồng bộ sao chép ảnh qua RabbitMQ) |
 | 19 | | `DELETE` | `/api/teacher/exams/{id}` | `TEACHER` | Xóa đề thi (chỉ xóa DRAFT) |
-| 20 | **Questions & Bank** | `POST` | `/api/teacher/exams/{examId}/questions` | `TEACHER` | Thêm câu hỏi vào đề thi (dữ liệu JSON) |
-| 21 | | `POST` | `/api/teacher/exams/{examId}/questions/with-media` | `TEACHER` | Thêm câu hỏi kèm tải lên tệp ảnh trực tiếp (multipart/form-data) |
-| 22 | | `PUT` | `/api/teacher/questions/{questionId}` | `TEACHER` | Cập nhật câu hỏi và đáp án (dữ liệu JSON) |
-| 23 | | `PUT` | `/api/teacher/questions/{questionId}/with-media` | `TEACHER` | Cập nhật câu hỏi kèm tải lên tệp ảnh trực tiếp (multipart/form-data) |
+| 20 | **Questions & Bank** | `POST` | `/api/teacher/exams/{examId}/questions` | `TEACHER` | Thêm câu hỏi vào đề thi (dữ liệu JSON, kiểm tra whitelist URL Cloudinary) |
+| 21 | | `POST` | `/api/teacher/exams/{examId}/questions/with-media` | `TEACHER` | *(Legacy)* Thêm câu hỏi kèm tải lên tệp ảnh trực tiếp (multipart/form-data) |
+| 22 | | `PUT` | `/api/teacher/questions/{questionId}` | `TEACHER` | Cập nhật câu hỏi và đáp án (dữ liệu JSON, kiểm tra whitelist URL Cloudinary) |
+| 23 | | `PUT` | `/api/teacher/questions/{questionId}/with-media` | `TEACHER` | *(Legacy)* Cập nhật câu hỏi kèm tải lên tệp ảnh trực tiếp (multipart/form-data) |
 | 24 | | `PUT` | `/api/teacher/questions/{questionId}/image` | `TEACHER` | Cập nhật trực tiếp ảnh câu hỏi (xóa ảnh cũ Cloudinary) |
 | 25 | | `DELETE` | `/api/teacher/questions/{questionId}` | `TEACHER` | Xóa câu hỏi (tự động dọn ảnh câu hỏi + đáp án trên Cloudinary) |
 | 26 | | `GET` | `/api/teacher/question-bank` | `TEACHER` | Lấy ngân hàng câu hỏi của giáo viên (phân trang, lọc theo đề/từ khóa FTS) |
 | 27 | | `POST` | `/api/teacher/exams/{examId}/questions/import` | `TEACHER` | Nhập câu hỏi từ ngân hàng vào đề thi (deep copy dữ liệu & ảnh) |
-| 28 | **Media Upload** | `POST` | `/api/teacher/media/upload` | `TEACHER` | Upload 1 file ảnh đồng bộ lên Cloudinary |
-| 29 | | `POST` | `/api/teacher/media/batch-upload` | `TEACHER` | Upload hàng loạt ảnh chạy nền (Async RabbitMQ) |
-| 30 | | `GET` | `/api/teacher/media/batch/{batchId}/status` | `TEACHER` | Kiểm tra tiến độ upload batch & lấy danh sách URL |
+| 28 | **Media Upload** | `POST` | `/api/teacher/media/upload-signature` | `TEACHER`, `ADMIN` | Lấy chữ ký Signed Direct Upload để trình duyệt tải ảnh trực tiếp lên Cloudinary |
+| 29 | | `POST` | `/api/teacher/media/upload` | `TEACHER` | *(Deprecated)* Upload 1 file ảnh đồng bộ qua Backend lên Cloudinary |
+| 30 | | `POST` | `/api/teacher/media/batch-upload` | `TEACHER` | *(Deprecated)* Upload hàng loạt ảnh chạy nền (Async RabbitMQ, `prefetch=1`) |
+| 31 | | `GET` | `/api/teacher/media/batch/{batchId}/status` | `TEACHER` | Kiểm tra tiến độ upload batch & lấy danh sách URL |
 | 31 | **Candidate Session** | `GET` | `/api/public/exams` | `PUBLIC` | Khám phá tối đa 10 đề thi công khai mở tự do trên trang chủ (Redis Cache 60s) |
 | 32 | | `POST` | `/api/session/start` | All (Student/Guest) | Bắt đầu hoặc khôi phục lượt thi, nhận đề thi masked |
 | 33 | | `PUT` | `/api/session/{attemptId}/save` | All (Student/Guest) | Auto-save câu trả lời đơn lẻ vào Redis Hash |
@@ -839,8 +840,31 @@ Tất cả các API đều bọc dữ liệu trả về trong cấu trúc chuẩ
 
 ### Module 4: Quản Lý Media & Upload Cloudinary (Media Upload)
 
-#### 4.1. Upload 1 ảnh đồng bộ (`POST /api/teacher/media/upload`)
-- **Mô tả:** Upload trực tiếp 1 file ảnh lên Cloudinary và nhận ngay URL.
+#### 4.0. Lấy chữ ký Signed Direct Upload (`POST /api/teacher/media/upload-signature`)
+- **Mô tả:** Cấp chữ ký SHA-1 hợp lệ để trình duyệt (Frontend) nén và tải ảnh trực tiếp lên Cloudinary mà không đi qua bộ nhớ JVM hay RabbitMQ của Backend. Sau khi upload xong, Frontend gửi `imageUrl` và `imagePublicId` qua API JSON `/questions` (Backend kiểm tra whitelist prefix `https://res.cloudinary.com/{cloudName}/image/upload/`).
+- **Quyền hạn:** `TEACHER`, `ADMIN`
+- **Query Params:**
+  - `folderType`: `"questions"` (mặc định) hoặc `"options"`
+- **Response (200 OK):**
+  ```json
+  {
+    "status": 200,
+    "message": "Upload signature generated",
+    "data": {
+      "cloudName": "your_cloud_name",
+      "apiKey": "your_api_key",
+      "timestamp": 1764825000,
+      "signature": "a1b2c3d4e5f6...",
+      "folder": "quick-test/questions",
+      "allowedFormats": "jpg,jpeg,png,webp,gif",
+      "transformation": "c_limit,w_1920,h_1920,q_auto"
+    },
+    "timestamp": "2026-12-04T12:20:00"
+  }
+  ```
+
+#### 4.1. Upload 1 ảnh đồng bộ (`POST /api/teacher/media/upload`) *(Deprecated)*
+- **Mô tả:** *(Deprecated — giữ tương thích rollback; ưu tiên dùng `POST /api/teacher/media/upload-signature`)* Upload trực tiếp 1 file ảnh qua Backend lên Cloudinary và nhận ngay URL.
 - **Quyền hạn:** `TEACHER`
 - **Content-Type:** `multipart/form-data`
 - **Form Data:**
@@ -863,8 +887,8 @@ Tất cả các API đều bọc dữ liệu trả về trong cấu trúc chuẩ
   }
   ```
 
-#### 4.2. Upload hàng loạt ảnh bất đồng bộ (`POST /api/teacher/media/batch-upload`)
-- **Mô tả:** Gửi một tập hợp nhiều file ảnh (tối đa 30 files). Hệ thống đẩy vào hàng đợi RabbitMQ `media.upload.queue` và xử lý ngầm, cập nhật tiến độ vào Redis.
+#### 4.2. Upload hàng loạt ảnh bất đồng bộ (`POST /api/teacher/media/batch-upload`) *(Deprecated)*
+- **Mô tả:** *(Deprecated — giữ tương thích rollback; media queue được cô lập ở `prefetch=1, concurrency=1` để bảo vệ RAM 512MB)* Gửi một tập hợp nhiều file ảnh (tối đa 30 files). Hệ thống đẩy vào hàng đợi RabbitMQ `media.upload.queue` và xử lý ngầm, cập nhật tiến độ vào Redis.
 - **Quyền hạn:** `TEACHER`
 - **Content-Type:** `multipart/form-data`
 - **Form Data:**

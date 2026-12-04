@@ -3,6 +3,7 @@ package com.quicktest.modules.assessment.ai.service;
 import com.quicktest.core.exception.AppException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
@@ -14,8 +15,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * Service for extracting and sanitizing clean textual content from various document formats:
@@ -46,7 +52,7 @@ public class DocumentParserService {
         try {
             String extracted;
             if (originalFilename.endsWith(".pdf") || "application/pdf".equals(file.getContentType())) {
-                extracted = extractFromPdf(file.getBytes());
+                extracted = extractFromPdfMultipart(file);
             } else if (originalFilename.endsWith(".docx") ||
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document".equals(file.getContentType())) {
                 try (InputStream is = file.getInputStream()) {
@@ -54,7 +60,9 @@ public class DocumentParserService {
                 }
             } else if (originalFilename.endsWith(".txt") || originalFilename.endsWith(".md") ||
                     "text/plain".equals(file.getContentType()) || "text/markdown".equals(file.getContentType())) {
-                extracted = new String(file.getBytes(), StandardCharsets.UTF_8);
+                try (InputStream is = file.getInputStream()) {
+                    extracted = readLimitedTextStream(is);
+                }
             } else {
                 throw new AppException("Unsupported file format. Please upload a PDF (.pdf), Word (.docx), or Text (.txt/.md) file.",
                         HttpStatus.BAD_REQUEST);
@@ -78,22 +86,69 @@ public class DocumentParserService {
     }
 
     /**
+     * Extracts text from a PDF multipart upload using a temporary file and PDFBox temp-file
+     * stream cache so the full PDF byte array is never held in JVM heap.
+     */
+    private String extractFromPdfMultipart(MultipartFile file) throws IOException {
+        Path tempFile = Files.createTempFile("quicktest-pdf-", ".pdf");
+        try {
+            file.transferTo(tempFile);
+            try (PDDocument document = Loader.loadPDF(
+                    tempFile.toFile(), "", IOUtils.createTempFileOnlyStreamCache())) {
+                return extractTextFromPdfDocument(document);
+            } catch (org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException e) {
+                throw new AppException(
+                        "File PDF này có cài đặt mật khẩu bảo vệ. Vui lòng gỡ mật khẩu trước khi tải lên.",
+                        HttpStatus.BAD_REQUEST);
+            }
+        } finally {
+            try {
+                Files.deleteIfExists(tempFile);
+            } catch (IOException ex) {
+                log.warn("[DocParser] Failed to delete temporary PDF file {}: {}", tempFile, ex.getMessage());
+            }
+        }
+    }
+
+    private String readLimitedTextStream(InputStream is) throws IOException {
+        int maxCharsToRead = MAX_EXTRACTED_CHARS * 2;
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            char[] buffer = new char[4096];
+            int read;
+            while ((read = reader.read(buffer)) != -1) {
+                int remaining = maxCharsToRead - sb.length();
+                if (remaining <= 0) {
+                    break;
+                }
+                sb.append(buffer, 0, Math.min(read, remaining));
+            }
+        }
+        return sb.toString();
+    }
+
+    private String extractTextFromPdfDocument(PDDocument document) throws IOException {
+        int totalPages = document.getNumberOfPages();
+        PDFTextStripper stripper = new PDFTextStripper();
+        stripper.setSortByPosition(true);
+        stripper.setStartPage(1);
+        stripper.setEndPage(Math.min(totalPages, MAX_PDF_PAGES));
+
+        String text = stripper.getText(document);
+        if (text == null || text.isBlank()) {
+            throw new AppException(
+                    "Unable to extract text from PDF. The document may be an image scan without text layer.",
+                    HttpStatus.BAD_REQUEST);
+        }
+        return text;
+    }
+
+    /**
      * Extracts text from PDF bytes using Apache PDFBox 3.x.
      */
     public String extractFromPdf(byte[] pdfBytes) {
         try (PDDocument document = Loader.loadPDF(pdfBytes, "")) {
-            int totalPages = document.getNumberOfPages();
-            PDFTextStripper stripper = new PDFTextStripper();
-            stripper.setSortByPosition(true);
-            stripper.setStartPage(1);
-            stripper.setEndPage(Math.min(totalPages, MAX_PDF_PAGES));
-
-            String text = stripper.getText(document);
-            if (text == null || text.isBlank()) {
-                throw new AppException("Unable to extract text from PDF. The document may be an image scan without text layer.",
-                        HttpStatus.BAD_REQUEST);
-            }
-            return text;
+            return extractTextFromPdfDocument(document);
         } catch (org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException e) {
             throw new AppException("File PDF này có cài đặt mật khẩu bảo vệ. Vui lòng gỡ mật khẩu trước khi tải lên.", HttpStatus.BAD_REQUEST);
         } catch (AppException ae) {

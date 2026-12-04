@@ -125,13 +125,17 @@ public class SystemConfigServiceImpl implements SystemConfigService {
             log.warn("[SystemConfig] Failed to query Database for key '{}': {}", key, e.getMessage());
         }
 
-        // 3. Level 3: Environment / application.properties / Default
+        // 3. Level 3: Environment / application.properties / Default (cache short-lived fallback to prevent DB hit per request)
         String envVal = environment.getProperty(key);
-        if (envVal != null && !envVal.isBlank()) {
-            return envVal;
+        String resolved = (envVal != null && !envVal.isBlank()) ? envVal : defaultValue;
+        if (resolved != null) {
+            try {
+                stringRedisTemplate.opsForValue().set(redisKey, resolved, Duration.ofMinutes(5));
+            } catch (Exception e) {
+                log.debug("[SystemConfig] Failed to cache fallback for key '{}': {}", key, e.getMessage());
+            }
         }
-
-        return defaultValue;
+        return resolved;
     }
 
     @Override
@@ -393,9 +397,16 @@ public class SystemConfigServiceImpl implements SystemConfigService {
     public void refreshRedisCache() {
         log.info("[SystemConfig] Refreshing Redis system configuration cache...");
         try {
-            // Find all sys:cfg:* keys and delete
-            Set<String> keys = stringRedisTemplate.keys(REDIS_KEY_PREFIX + "*");
-            if (keys != null && !keys.isEmpty()) {
+            // Scan all sys:cfg:* keys without blocking Redis and delete
+            org.springframework.data.redis.core.ScanOptions scanOptions = org.springframework.data.redis.core.ScanOptions
+                    .scanOptions().match(REDIS_KEY_PREFIX + "*").count(100).build();
+            Set<String> keys = new HashSet<>();
+            try (org.springframework.data.redis.core.Cursor<String> cursor = stringRedisTemplate.scan(scanOptions)) {
+                while (cursor.hasNext()) {
+                    keys.add(cursor.next());
+                }
+            }
+            if (!keys.isEmpty()) {
                 stringRedisTemplate.delete(keys);
             }
 

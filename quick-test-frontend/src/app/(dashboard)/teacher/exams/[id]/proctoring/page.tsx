@@ -1,24 +1,19 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import React from 'react';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   ArrowLeft,
   ShieldAlert,
   ShieldCheck,
   RefreshCw,
-  Search,
-  LayoutGrid,
-  List,
   Volume2,
   VolumeX,
   Wifi,
-  WifiOff,
   Copy,
   Check,
   Clock,
-  AlertTriangle,
   Radio,
   BarChart3,
   FileEdit,
@@ -26,13 +21,11 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  ArrowUpDown,
 } from 'lucide-react';
 import { Button } from '@/components/common/Button';
 import { Badge } from '@/components/common/Badge';
 import {
   ProctoringMetricCards,
-  type ProctoringStats,
   LiveViolationStream,
   CandidateMonitorCard,
   CandidateMonitorTable,
@@ -40,49 +33,11 @@ import {
   DisqualifyConfirmModal,
 } from '@/components/proctoring';
 import { ExamAttemptsTab } from '@/components/exam/ExamAttemptsTab';
-import { teacherProctoringService } from '@/services/teacherProctoring.service';
-import { examService } from '@/services/exam.service';
-import { gradingService, type ExamAttemptStatsDto } from '@/services/grading.service';
+import { ProctoringToolbarAndFilters } from '@/components/teacher/proctoring/ProctoringToolbarAndFilters';
+import { useProctoringMonitor } from '@/hooks/useProctoringMonitor';
 import { formatExamStatus } from '@/lib/formatters/statusFormatter';
-import { ProctoringRealtimeManager } from '@/lib/realtime/ProctoringRealtimeManager';
-import type {
-  AttemptMonitorItem,
-  CandidateViolationEvent,
-  ProctoringEvent,
-  RealtimeConnectionStatus,
-} from '@/types/proctoring';
-import type { ExamDetailResponse, AttemptStatus } from '@/types/exam';
-import toast from 'react-hot-toast';
+import type { AttemptMonitorItem } from '@/types/proctoring';
 import { cn } from '@/lib/utils';
-
-/**
- * Synthetic Web Audio API notification chime for real-time violation alerts.
- */
-function playViolationChime() {
-  try {
-    const AudioContextClass =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) return;
-
-    const audioCtx = new AudioContextClass();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
-    osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.12); // A5
-    gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.28);
-
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.28);
-  } catch {
-    // Audio play might be restricted before initial user gesture
-  }
-}
 
 /**
  * Teacher Live Proctoring Command Dashboard.
@@ -91,369 +46,49 @@ function playViolationChime() {
  */
 export default function TeacherLiveProctoringPage() {
   const params = useParams();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const examId = params?.id as string;
   const urlTab = searchParams.get('tab');
 
-  // Sub-tab state: 'live' proctoring or 'attempts' (submissions & grading)
-  const [activeSubTab, setActiveSubTab] = useState<'live' | 'attempts'>(
-    urlTab === 'attempts' ? 'attempts' : 'live'
-  );
-
-  // Exam meta state
-  const [exam, setExam] = useState<ExamDetailResponse | null>(null);
-  const [loadingExam, setLoadingExam] = useState<boolean>(true);
-  const [copiedCode, setCopiedCode] = useState<boolean>(false);
-
-  // Synchronize active sub-tab with URL query parameter or exam status
-  useEffect(() => {
-    if (urlTab === 'attempts' || urlTab === 'live') {
-      setActiveSubTab(urlTab);
-    } else if (exam && !urlTab) {
-      if (exam.status === 'CLOSED') {
-        setActiveSubTab('attempts');
-      } else {
-        setActiveSubTab('live');
-      }
-    }
-  }, [exam, urlTab]);
-
-  // Monitoring data state
-  const [candidates, setCandidates] = useState<AttemptMonitorItem[]>([]);
-  const [loadingCandidates, setLoadingCandidates] = useState<boolean>(true);
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
-  const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
-
-  // Overall Exam Stats
-  const [examStats, setExamStats] = useState<ExamAttemptStatsDto | null>(null);
-
-  // Pagination & Sorting state
-  const [currentPage, setCurrentPage] = useState<number>(0);
-  const [pageSize, setPageSize] = useState<number>(24);
-  const [totalPages, setTotalPages] = useState<number>(1);
-  const [totalCandidates, setTotalCandidates] = useState<number>(0);
-  const [sortOption, setSortOption] = useState<string>('violationCount,desc');
-
-  // Debounce search query
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setDebouncedSearch(searchQuery.trim());
-      setCurrentPage(0);
-    }, 400);
-    return () => clearTimeout(handler);
-  }, [searchQuery]);
-
-  // WebSocket & Live Feed state
-  const [connectionStatus, setConnectionStatus] =
-    useState<RealtimeConnectionStatus>('CONNECTING');
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
-  const [violationEvents, setViolationEvents] = useState<CandidateViolationEvent[]>([]);
-
-  // Inspector & Disqualify Modals
-  const [inspectAttemptId, setInspectAttemptId] = useState<string | null>(null);
-  const [disqualifyCandidate, setDisqualifyCandidate] =
-    useState<AttemptMonitorItem | null>(null);
-  const [isDisqualifying, setIsDisqualifying] = useState<boolean>(false);
-
-  // Fetch Exam Details
-  const fetchExamDetail = useCallback(async () => {
-    if (!examId) return;
-    try {
-      setLoadingExam(true);
-      const data = await examService.getExamDetail(examId);
-      setExam(data);
-    } catch (err) {
-      console.error('Failed to load exam details:', err);
-    } finally {
-      setLoadingExam(false);
-    }
-  }, [examId]);
-
-  // Fetch Aggregated Exam Statistics across all attempts
-  const fetchExamStats = useCallback(async () => {
-    if (!examId) return;
-    try {
-      const data = await gradingService.getExamAttemptStats(examId);
-      setExamStats(data);
-    } catch (err) {
-      console.error('Failed to load exam attempt stats:', err);
-    }
-  }, [examId]);
-
-  // Fetch Monitoring Candidate List
-  const fetchCandidates = useCallback(async () => {
-    if (!examId) return;
-    try {
-      setLoadingCandidates(true);
-      const isViolation = statusFilter === 'VIOLATION';
-      const apiStatus =
-        statusFilter !== 'ALL' &&
-          statusFilter !== 'VIOLATION' &&
-          statusFilter !== 'ONLINE'
-          ? (statusFilter as AttemptStatus)
-          : undefined;
-
-      const response = await teacherProctoringService.getExamMonitoring(examId, {
-        status: apiStatus,
-        hasViolation: isViolation ? true : undefined,
-        search: debouncedSearch || undefined,
-        page: currentPage,
-        size: pageSize,
-        sort: sortOption,
-      });
-
-      setCandidates(response.content || []);
-      setTotalPages(response.totalPages || 1);
-      setTotalCandidates(response.totalElements || 0);
-    } catch (err) {
-      console.error('Failed to fetch exam monitoring data:', err);
-    } finally {
-      setLoadingCandidates(false);
-    }
-  }, [examId, statusFilter, debouncedSearch, currentPage, pageSize, sortOption]);
-
-  // Handle switching sub-tabs, synchronizing stats, and updating query param in URL
-  const handleSwitchSubTab = useCallback(
-    (newTab: 'live' | 'attempts') => {
-      setActiveSubTab(newTab);
-      const url = new URL(window.location.href);
-      url.searchParams.set('tab', newTab);
-      window.history.replaceState({}, '', url.toString());
-
-      // Instantly synchronize stats across tabs so header badges match the active view
-      fetchExamStats();
-      if (newTab === 'live') {
-        fetchCandidates();
-      }
-    },
-    [fetchExamStats, fetchCandidates]
-  );
-
-  // Initial load & periodic stats synchronization
-  useEffect(() => {
-    fetchExamDetail();
-    fetchExamStats();
-
-    // Auto-refresh stats every 15s for live dashboard accuracy
-    const statsTimer = setInterval(() => {
-      fetchExamStats();
-    }, 15000);
-
-    return () => clearInterval(statsTimer);
-  }, [fetchExamDetail, fetchExamStats]);
-
-  useEffect(() => {
-    fetchCandidates();
-  }, [fetchCandidates]);
-
-  // Handle incoming STOMP violation event
-  const handleLiveViolationEvent = useCallback(
-    (event: CandidateViolationEvent) => {
-      // Append to live feed
-      setViolationEvents((prev) => [event, ...prev.slice(0, 49)]);
-
-      // Audio notification if enabled and instructor is in the live tab
-      if (soundEnabled && activeSubTab === 'live') {
-        playViolationChime();
-      }
-
-      // Update in-memory candidate status without waiting for network poll
-      setCandidates((prev) =>
-        prev.map((c) => {
-          if (c.attemptId === event.attemptId) {
-            return {
-              ...c,
-              violationCount: event.violationCount,
-              status: event.disqualified ? 'DISQUALIFIED' : c.status,
-              isDisqualified: event.disqualified || c.isDisqualified,
-            };
-          }
-          return c;
-        })
-      );
-
-      // Toast notification
-      toast(
-        (t) => (
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-bold text-rose-600">Violation:</span>
-            <span>{event.candidateName}</span>
-            <span className="text-zinc-500">({event.violationType})</span>
-          </div>
-        ),
-        {
-          icon: '⚠️',
-          duration: 4000,
-        }
-      );
-    },
-    [soundEnabled, activeSubTab]
-  );
-
-  // Set up Dual-layer Realtime Connection (QuickNotify Primary + STOMP Fallback)
-  useEffect(() => {
-    if (!examId) return;
-
-    let mounted = true;
-    let manager: ProctoringRealtimeManager | null = null;
-
-    const setupConnection = async () => {
-      try {
-        const tokenRes = await teacherProctoringService.getRealtimeToken(examId);
-        if (!mounted) return;
-
-        manager = new ProctoringRealtimeManager({
-          quickNotifyWsUrl:
-            tokenRes.realtimeWsUrl ||
-            tokenRes.wsUrl ||
-            process.env.NEXT_PUBLIC_QUICKNOTIFY_WS_URL ||
-            'ws://localhost:8080/ws',
-          quickNotifyToken: tokenRes.realtimeToken || tokenRes.token || '',
-          role: 'teacher',
-          examId,
-          onStatusChange: (status) => {
-            if (mounted) setConnectionStatus(status);
-          },
-        });
-
-        manager.subscribe((event: ProctoringEvent) => {
-          if (event.eventType === 'CANDIDATE_VIOLATION') {
-            const raw = event.data;
-            const violationEvent: CandidateViolationEvent = {
-              attemptId: raw.attemptId || event.attemptId || '',
-              examId: raw.examId || examId,
-              candidateName: raw.candidateName || 'Người làm bài',
-              candidateIdentifier: raw.candidateIdentifier,
-              violationType: raw.violationType || 'TAB_SWITCH',
-              violationCount: raw.violationCount || 1,
-              description: raw.description || raw.message || '',
-              disqualified: Boolean(raw.disqualified),
-              timestamp: raw.timestamp || event.timestamp || new Date().toISOString(),
-            };
-            handleLiveViolationEvent(violationEvent);
-          }
-        });
-
-        manager.connect();
-      } catch (err) {
-        console.warn(
-          '[TeacherLiveProctoring] Failed to fetch realtime token, launching STOMP fallback directly:',
-          err
-        );
-        if (!mounted) return;
-
-        manager = new ProctoringRealtimeManager({
-          quickNotifyWsUrl: '',
-          quickNotifyToken: '',
-          role: 'teacher',
-          examId,
-          onStatusChange: (status) => {
-            if (mounted) setConnectionStatus(status);
-          },
-        });
-
-        manager.subscribe((event: ProctoringEvent) => {
-          if (event.eventType === 'CANDIDATE_VIOLATION') {
-            const raw = event.data;
-            const violationEvent: CandidateViolationEvent = {
-              attemptId: raw.attemptId || event.attemptId || '',
-              examId: raw.examId || examId,
-              candidateName: raw.candidateName || 'Người làm bài',
-              candidateIdentifier: raw.candidateIdentifier,
-              violationType: raw.violationType || 'TAB_SWITCH',
-              violationCount: raw.violationCount || 1,
-              description: raw.description || '',
-              disqualified: Boolean(raw.disqualified),
-              timestamp: raw.timestamp || event.timestamp || new Date().toISOString(),
-            };
-            handleLiveViolationEvent(violationEvent);
-          }
-        });
-
-        manager.connect();
-      }
-    };
-
-    setupConnection();
-
-    return () => {
-      mounted = false;
-      manager?.disconnect();
-    };
-  }, [examId, handleLiveViolationEvent]);
-
-  // Copy access code helper
-  const handleCopyCode = (code: string) => {
-    navigator.clipboard.writeText(code);
-    setCopiedCode(true);
-    toast.success('Đã sao chép mã tham gia!');
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
-
-  // Manual Disqualification Action
-  const handleConfirmDisqualify = async (attemptId: string, reason?: string) => {
-    try {
-      setIsDisqualifying(true);
-      await teacherProctoringService.disqualifyAttempt(attemptId, { reason });
-      setDisqualifyCandidate(null);
-
-      // Update candidate locally
-      setCandidates((prev) =>
-        prev.map((c) =>
-          c.attemptId === attemptId
-            ? { ...c, status: 'DISQUALIFIED', isDisqualified: true }
-            : c
-        )
-      );
-
-      // Refresh list and stats in background
-      fetchCandidates();
-      fetchExamStats();
-    } catch (err) {
-      console.error('Failed to disqualify candidate:', err);
-    } finally {
-      setIsDisqualifying(false);
-    }
-  };
-
-  // Compute Statistics
-  const stats: ProctoringStats = React.useMemo(() => {
-    // Priority: use aggregated database statistics from examStats for 100% accuracy across all candidates
-    const baseTotal = examStats?.totalAttempts ?? totalCandidates;
-    const submitted = examStats?.completedAttempts ?? 0;
-    // Guaranteed consistency: Synchronize with live paginated totalElements when filtering by status
-    const inProgress = Math.max(
-      examStats?.inProgressAttempts ?? 0,
-      statusFilter === 'IN_PROGRESS' ? totalCandidates : 0
-    );
-    const withViolations = Math.max(
-      examStats?.attemptsWithViolations ?? 0,
-      statusFilter === 'VIOLATION' ? totalCandidates : 0
-    );
-    const disqualified = Math.max(
-      examStats?.disqualifiedAttempts ?? 0,
-      statusFilter === 'DISQUALIFIED' ? totalCandidates : 0
-    );
-    const total = Math.max(baseTotal, inProgress + submitted + disqualified);
-
-    let online = 0;
-    candidates.forEach((c) => {
-      if (c.isOnline) online++;
-    });
-
-    return { total, online, inProgress, withViolations, disqualified, submitted };
-  }, [examStats, totalCandidates, candidates, statusFilter]);
-
-  // Filter candidates locally for ephemeral online state
-  const filteredCandidates = React.useMemo(() => {
-    if (statusFilter === 'ONLINE') {
-      return candidates.filter((c) => c.isOnline);
-    }
-    return candidates;
-  }, [candidates, statusFilter]);
+  const {
+    activeSubTab,
+    exam,
+    loadingExam,
+    copiedCode,
+    candidates,
+    filteredCandidates,
+    loadingCandidates,
+    searchQuery,
+    setSearchQuery,
+    statusFilter,
+    setStatusFilter,
+    viewMode,
+    setViewMode,
+    currentPage,
+    setCurrentPage,
+    pageSize,
+    setPageSize,
+    totalPages,
+    totalCandidates,
+    sortOption,
+    setSortOption,
+    connectionStatus,
+    soundEnabled,
+    setSoundEnabled,
+    violationEvents,
+    setViolationEvents,
+    inspectAttemptId,
+    setInspectAttemptId,
+    disqualifyCandidate,
+    setDisqualifyCandidate,
+    isDisqualifying,
+    stats,
+    fetchCandidates,
+    fetchExamStats,
+    handleSwitchSubTab,
+    handleCopyCode,
+    handleConfirmDisqualify,
+  } = useProctoringMonitor(examId, urlTab);
 
   return (
     <div className="space-y-6 pb-12">
@@ -669,97 +304,17 @@ export default function TeacherLiveProctoringPage() {
           />
 
           {/* Filter and View Mode Toolbar */}
-          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-zinc-950 p-3.5 sm:p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3">
-            {/* Search Input */}
-            <div className="relative w-full md:w-auto md:flex-1 md:max-w-md">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setCurrentPage(0);
-                }}
-                placeholder="Tìm kiếm theo tên hoặc mã người làm bài..."
-                className="w-full pl-9 pr-4 py-2 text-xs rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
-              />
-            </div>
-
-            {/* Status Filter Buttons */}
-            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5 w-full md:w-auto">
-              {[
-                { id: 'ALL', label: 'Tất cả' },
-                { id: 'IN_PROGRESS', label: 'Đang làm' },
-                { id: 'VIOLATION', label: 'Vi phạm' },
-                { id: 'ONLINE', label: 'Trực tuyến' },
-                { id: 'SUBMITTED', label: 'Đã nộp' },
-                { id: 'DISQUALIFIED', label: 'Đình chỉ' },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => {
-                    setStatusFilter(tab.id);
-                    setCurrentPage(0);
-                  }}
-                  className={cn(
-                    'px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap cursor-pointer',
-                    statusFilter === tab.id
-                      ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-sm'
-                      : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-600 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:text-zinc-400'
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Sort Selector + View Mode Toggle combined into one row */}
-            <div className="flex items-center justify-between md:justify-end gap-2 w-full md:w-auto pt-1 md:pt-0 md:pl-2 md:border-l md:border-zinc-200 md:dark:border-zinc-800">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs text-zinc-500 dark:text-zinc-400 whitespace-nowrap">Sắp xếp:</span>
-                <select
-                  value={sortOption}
-                  onChange={(e) => {
-                    setSortOption(e.target.value);
-                    setCurrentPage(0);
-                  }}
-                  className="px-2.5 py-1.5 text-xs rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-indigo-500 cursor-pointer"
-                >
-                  <option value="violationCount,desc">Vi phạm nhiều nhất</option>
-                  <option value="startTime,desc">Thời gian mới nhất</option>
-                  <option value="startTime,asc">Thời gian cũ nhất</option>
-                </select>
-              </div>
-
-              {/* View Mode Toggle */}
-              <div className="flex items-center p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shrink-0">
-                <button
-                  onClick={() => setViewMode('grid')}
-                  className={cn(
-                    'p-1.5 rounded-lg text-xs transition-colors cursor-pointer',
-                    viewMode === 'grid'
-                      ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-xs'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-300'
-                  )}
-                  title="Xem dạng thẻ lưới"
-                >
-                  <LayoutGrid className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setViewMode('table')}
-                  className={cn(
-                    'p-1.5 rounded-lg text-xs transition-colors cursor-pointer',
-                    viewMode === 'table'
-                      ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-xs'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-300'
-                  )}
-                  title="Xem dạng danh sách bảng"
-                >
-                  <List className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
+          <ProctoringToolbarAndFilters
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
+            sortOption={sortOption}
+            onSortOptionChange={setSortOption}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            onResetPage={() => setCurrentPage(0)}
+          />
 
           {/* Main Candidate Monitoring Grid / Table View */}
           {loadingCandidates && candidates.length === 0 ? (

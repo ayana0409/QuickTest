@@ -207,4 +207,22 @@ public class RabbitMQConfig {
         template.setMessageConverter(messageConverter);
         return template;
     }
+
+    /**
+     * Dedicated listener container factory for media upload tasks, capped at concurrency=1
+     * and prefetch=1 to bound peak heap usage on 512MB RAM containers.
+     */
+    @Bean(name = "mediaUploadListenerContainerFactory")
+    public org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory mediaUploadListenerContainerFactory(
+            ConnectionFactory connectionFactory,
+            MessageConverter messageConverter) {
+        org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory factory =
+                new org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory();
+        factory.setConnectionFactory(connectionFactory);
+        factory.setMessageConverter(messageConverter);
+        factory.setConcurrentConsumers(1);
+        factory.setMaxConcurrentConsumers(1);
+        factory.setPrefetchCount(1);
+        return factory;
+    }
 }

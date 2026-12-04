@@ -433,12 +433,38 @@ export const QuestionBuilder: React.FC<QuestionBuilderProps> = ({
       let finalImageUrl: string | null = null;
       let finalImagePublicId: string | null = null;
 
-      const hasPendingFiles = Boolean(pendingImageFile) || Object.values(optionPendingFiles).some((f) => Boolean(f));
+      // Compress and upload pending question & option images directly to Cloudinary (max 3 concurrent)
+      type UploadJob = { key: string; file: File; folderType: 'questions' | 'options' };
+      const uploadJobs: UploadJob[] = [];
+      if (pendingImageFile) {
+        uploadJobs.push({ key: 'question', file: pendingImageFile, folderType: 'questions' });
+      }
+      if (data.questionType === 'SINGLE_CHOICE' || data.questionType === 'MULTIPLE_CHOICE') {
+        for (const [k, f] of Object.entries(optionPendingFiles)) {
+          if (f) {
+            uploadJobs.push({ key: `option:${k}`, file: f, folderType: 'options' });
+          }
+        }
+      }
+
+      const uploadedResults: Record<string, { url: string; publicId: string }> = {};
+      if (uploadJobs.length > 0) {
+        const concurrency = 3;
+        let cursor = 0;
+        const workers = Array.from({ length: Math.min(concurrency, uploadJobs.length) }, async () => {
+          while (cursor < uploadJobs.length) {
+            const job = uploadJobs[cursor++];
+            const compressed = await compressImage(job.file);
+            uploadedResults[job.key] = await examService.uploadMediaDirect(compressed, job.folderType);
+          }
+        });
+        await Promise.all(workers);
+      }
 
       // Resolve Question Image URL & Public ID
-      if (pendingImageFile) {
-        finalImageUrl = 'pending:upload';
-        finalImagePublicId = null;
+      if (uploadedResults['question']) {
+        finalImageUrl = uploadedResults['question'].url;
+        finalImagePublicId = uploadedResults['question'].publicId;
       } else if (!isImageRemoved) {
         finalImageUrl =
           editingQuestion?.imageUrl ||
@@ -453,13 +479,13 @@ export const QuestionBuilder: React.FC<QuestionBuilderProps> = ({
       const optionsDto: AnswerOptionDto[] | undefined =
         data.questionType === 'SINGLE_CHOICE' || data.questionType === 'MULTIPLE_CHOICE'
           ? data.options.map((opt, idx) => {
-              const hasOptFile = Boolean(optionPendingFiles[idx]);
+              const uploadedOpt = uploadedResults[`option:${idx}`];
               let optImageUrl: string | null = null;
               let optImagePublicId: string | null = null;
 
-              if (hasOptFile) {
-                optImageUrl = 'pending:upload';
-                optImagePublicId = null;
+              if (uploadedOpt) {
+                optImageUrl = uploadedOpt.url;
+                optImagePublicId = uploadedOpt.publicId;
               } else if (!optionImagesRemoved[idx]) {
                 const existingOpt = editingQuestion?.options?.[idx];
                 optImageUrl =
@@ -478,7 +504,7 @@ export const QuestionBuilder: React.FC<QuestionBuilderProps> = ({
             })
           : undefined;
 
-      // Save to backend immediately (Media files queued asynchronously into RabbitMQ worker)
+      // Save pure JSON payload to backend (images already uploaded directly to Cloudinary)
       if (editingQuestion) {
         const payload: QuestionUpdateRequest = {
           content: data.content,
@@ -492,22 +518,7 @@ export const QuestionBuilder: React.FC<QuestionBuilderProps> = ({
           options: optionsDto,
         };
 
-        if (hasPendingFiles) {
-          const finalQuestionImage = pendingImageFile ? await compressImage(pendingImageFile) : null;
-          const finalOptionImages: Record<number, File | null> = {};
-          for (const [k, f] of Object.entries(optionPendingFiles)) {
-            finalOptionImages[Number(k)] = f ? await compressImage(f) : null;
-          }
-
-          await examService.updateQuestionWithMedia(
-            editingQuestion.id,
-            payload,
-            finalQuestionImage,
-            finalOptionImages
-          );
-        } else {
-          await examService.updateQuestion(editingQuestion.id, payload);
-        }
+        await examService.updateQuestion(editingQuestion.id, payload);
       } else {
         const payload: QuestionCreateRequest = {
           orderIndex: questions.length + 1,
@@ -522,28 +533,16 @@ export const QuestionBuilder: React.FC<QuestionBuilderProps> = ({
           options: optionsDto,
         };
 
-        if (hasPendingFiles) {
-          const finalQuestionImage = pendingImageFile ? await compressImage(pendingImageFile) : null;
-          const finalOptionImages: Record<number, File | null> = {};
-          for (const [k, f] of Object.entries(optionPendingFiles)) {
-            finalOptionImages[Number(k)] = f ? await compressImage(f) : null;
-          }
-
-          await examService.addQuestionWithMedia(
-            examId,
-            payload,
-            finalQuestionImage,
-            finalOptionImages
-          );
-        } else {
-          await examService.addQuestion(examId, payload);
-        }
+        await examService.addQuestion(examId, payload);
       }
 
       handleCloseModal();
       onQuestionsChange();
-    } catch {
-      // Handled by Axios Interceptor
+    } catch (err: any) {
+      if (err?.message && !err?.response) {
+        toast.error(err.message);
+      }
+      // API errors are handled by Axios Interceptor
     } finally {
       setIsSubmitting(false);
     }

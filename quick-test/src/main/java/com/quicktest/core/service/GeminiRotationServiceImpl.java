@@ -24,7 +24,6 @@ import org.springframework.web.client.RestClientResponseException;
 
 import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -46,7 +45,7 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
     private final AiApiKeyRepository aiApiKeyRepository;
     private final AiMetricsRedisService aiMetricsRedisService;
 
-    private final List<GeminiModelSlot> slots = new CopyOnWriteArrayList<>();
+    private volatile List<GeminiModelSlot> slots = List.of();
     private final AtomicInteger currentSlotIndex = new AtomicInteger(0);
     private volatile String configSource = "DATABASE";
 
@@ -91,7 +90,7 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
      * environment variable (priority 2).
      */
     public synchronized void initSlots() {
-        slots.clear();
+        List<GeminiModelSlot> newSlots = new ArrayList<>();
         int slotIndex = 0;
 
         try {
@@ -115,7 +114,7 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
                             String modelName = modelConfig.getModelName() != null ? modelConfig.getModelName().trim()
                                     : "";
                             if (!modelName.isEmpty()) {
-                                slots.add(new GeminiModelSlot(
+                                newSlots.add(new GeminiModelSlot(
                                         slotIndex++,
                                         keyEntity.getId() != null ? keyEntity.getId().toString() : null,
                                         keyEntity.getName(),
@@ -129,9 +128,9 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
                 }
             }
 
-            if (!slots.isEmpty()) {
+            if (!newSlots.isEmpty()) {
                 this.configSource = "DATABASE";
-                log.info("[GeminiRotation] Successfully loaded {} active slot(s) from DATABASE.", slots.size());
+                log.info("[GeminiRotation] Successfully loaded {} active slot(s) from DATABASE.", newSlots.size());
             } else {
                 log.info("[GeminiRotation] Database has no active AI keys or models. Checking ENV fallback.");
             }
@@ -141,14 +140,14 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
         }
 
         // Priority 2: Fallback to single environment key if database returned no slots
-        if (slots.isEmpty()) {
+        if (newSlots.isEmpty()) {
             this.configSource = "ENV_FALLBACK";
             String legacyKey = legacyProperties.getApiKey() != null ? legacyProperties.getApiKey().trim() : "";
             if (isValidKey(legacyKey)) {
                 String legacyModel = legacyProperties.getModel() != null ? legacyProperties.getModel().trim()
                         : "gemini-2.0-flash-lite";
                 log.warn("[GeminiRotation] Initialized single-key ENV fallback slot: model={}", legacyModel);
-                slots.add(new GeminiModelSlot(
+                newSlots.add(new GeminiModelSlot(
                         0,
                         null,
                         "Env Single Key",
@@ -162,17 +161,21 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
             }
         }
 
+        // Atomically swap immutable snapshot so readers never observe a half-cleared list
+        List<GeminiModelSlot> snapshot = Collections.unmodifiableList(newSlots);
+        this.slots = snapshot;
+
         // Synchronize initial slot state with Redis
-        syncInitialSlotsToRedis();
+        syncInitialSlotsToRedis(snapshot);
     }
 
     /**
      * Clears and resets slot metric entries in Redis.
      */
-    private void syncInitialSlotsToRedis() {
+    private void syncInitialSlotsToRedis(List<GeminiModelSlot> snapshot) {
         try {
             aiMetricsRedisService.clearAllSlotMetrics();
-            for (GeminiModelSlot slot : slots) {
+            for (GeminiModelSlot slot : snapshot) {
                 AiSlotMetricDto metric = AiSlotMetricDto.builder()
                         .slotIndex(slot.getSlotIndex())
                         .keyId(slot.getKeyId())
@@ -201,7 +204,7 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
         log.info("[GeminiRotation] Admin triggered pool reload. Refreshing slots...");
         initSlots();
         currentSlotIndex.set(0);
-        log.info("[GeminiRotation] Pool reload complete. Active slots: {}, Source: {}", slots.size(), configSource);
+        log.info("[GeminiRotation] Pool reload complete. Active slots: {}, Source: {}", this.slots.size(), configSource);
     }
 
     @Override
@@ -211,21 +214,24 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
 
     @Override
     public boolean hasAvailableSlots() {
-        if (slots.isEmpty()) {
+        List<GeminiModelSlot> snapshot = this.slots;
+        if (snapshot.isEmpty()) {
             initSlots();
+            snapshot = this.slots;
         }
-        return !slots.isEmpty();
+        return !snapshot.isEmpty();
     }
 
     @Override
     public int getTotalSlotCount() {
-        return slots.size();
+        return this.slots.size();
     }
 
     @Override
     public int getTotalKeysCount() {
+        List<GeminiModelSlot> snapshot = this.slots;
         Set<String> uniqueKeys = new HashSet<>();
-        for (GeminiModelSlot slot : slots) {
+        for (GeminiModelSlot slot : snapshot) {
             uniqueKeys.add(slot.getApiKey());
         }
         return uniqueKeys.size();
@@ -233,8 +239,9 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
 
     @Override
     public int getActiveSlotsCount() {
+        List<GeminiModelSlot> snapshot = this.slots;
         int active = 0;
-        for (GeminiModelSlot slot : slots) {
+        for (GeminiModelSlot slot : snapshot) {
             if (!slot.getExhausted().get()) {
                 active++;
             }
@@ -244,7 +251,7 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
 
     @Override
     public List<GeminiModelSlot> getSlots() {
-        return Collections.unmodifiableList(slots);
+        return this.slots;
     }
 
     @Override
@@ -255,17 +262,19 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
     @Override
     public String executeWithRotation(String systemInstruction, String userPrompt, double temperature,
             int maxOutputTokens) {
-        if (slots.isEmpty()) {
+        List<GeminiModelSlot> snapshot = this.slots;
+        if (snapshot.isEmpty()) {
             initSlots();
+            snapshot = this.slots;
         }
-        if (slots.isEmpty()) {
+        if (snapshot.isEmpty()) {
             throw new AppException(
                     "Google Gemini API key is not configured. Cannot perform AI operation. " +
                             "Please configure AI keys in Admin Dashboard or set 'GEMINI_API_KEY' in environment.",
                     HttpStatus.BAD_REQUEST);
         }
 
-        int total = slots.size();
+        int total = snapshot.size();
         int startIndex = currentSlotIndex.get();
         int estimatedTokens = GeminiTokenEstimator.estimateTextTokens(systemInstruction)
                 + GeminiTokenEstimator.estimateTextTokens(userPrompt)
@@ -273,7 +282,7 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
 
         for (int i = 0; i < total; i++) {
             int idx = Math.floorMod(startIndex + i, total);
-            GeminiModelSlot slot = slots.get(idx);
+            GeminiModelSlot slot = snapshot.get(idx);
 
             // Attempt to acquire quota on this slot (proactive sliding window check)
             if (!slot.tryAcquire(estimatedTokens)) {
@@ -419,15 +428,17 @@ public class GeminiRotationServiceImpl implements GeminiRotationService {
 
     @Override
     public int getOptimalBatchTokenBudget() {
-        if (slots.isEmpty()) {
+        List<GeminiModelSlot> snapshot = this.slots;
+        if (snapshot.isEmpty()) {
             initSlots();
+            snapshot = this.slots;
         }
 
         final int TARGET_IDEAL_BUDGET = 30_000;
         final int MIN_SAFE_BUDGET = 2_500;
 
         long maxAvailableSlotTokens = 0;
-        for (GeminiModelSlot slot : slots) {
+        for (GeminiModelSlot slot : snapshot) {
             if (!slot.getExhausted().get()) {
                 long remaining = slot.getRemainingTpmInWindow();
                 if (remaining > maxAvailableSlotTokens) {

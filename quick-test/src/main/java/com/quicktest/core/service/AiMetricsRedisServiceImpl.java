@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 public class AiMetricsRedisServiceImpl implements AiMetricsRedisService {
 
     private static final String REDIS_KEY_SLOT_PREFIX = "ai:metrics:slot:";
+    private static final String REDIS_KEY_SLOT_COUNTERS_SUFFIX = ":counters";
     private static final String REDIS_KEY_SLOTS_SET = "ai:metrics:slots_set";
     private static final String REDIS_KEY_ACTIVE_JOBS = "ai:background:active_jobs";
     private static final Duration METRIC_TTL = Duration.ofHours(24);
@@ -48,12 +49,43 @@ public class AiMetricsRedisServiceImpl implements AiMetricsRedisService {
             String key = REDIS_KEY_SLOT_PREFIX + slotIndex;
             String json = redisTemplate.opsForValue().get(key);
             if (json != null && !json.isBlank()) {
-                return objectMapper.readValue(json, AiSlotMetricDto.class);
+                AiSlotMetricDto dto = objectMapper.readValue(json, AiSlotMetricDto.class);
+                overlayAtomicCounters(slotIndex, dto);
+                return dto;
             }
         } catch (Exception e) {
             log.warn("[AiMetricsRedis] Failed to read slot metric for slot {}: {}", slotIndex, e.getMessage());
         }
         return null;
+    }
+
+    private void overlayAtomicCounters(int slotIndex, AiSlotMetricDto dto) {
+        String counterKey = REDIS_KEY_SLOT_PREFIX + slotIndex + REDIS_KEY_SLOT_COUNTERS_SUFFIX;
+        Map<Object, Object> entries = redisTemplate.opsForHash().entries(counterKey);
+        if (entries == null || entries.isEmpty()) {
+            return;
+        }
+        if (entries.get("totalRequests") != null) {
+            dto.setTotalRequests(Integer.parseInt(entries.get("totalRequests").toString()));
+        }
+        if (entries.get("successCount") != null) {
+            dto.setSuccessCount(Integer.parseInt(entries.get("successCount").toString()));
+        }
+        if (entries.get("failureCount") != null) {
+            dto.setFailureCount(Integer.parseInt(entries.get("failureCount").toString()));
+        }
+        if (entries.get("lastUsedAt") != null) {
+            dto.setLastUsedAt(entries.get("lastUsedAt").toString());
+        }
+        if (entries.get("lastError") != null) {
+            dto.setLastError(entries.get("lastError").toString());
+        }
+        if (entries.get("isExhausted") != null) {
+            dto.setExhausted(Boolean.parseBoolean(entries.get("isExhausted").toString()));
+        }
+        if (entries.get("cooldownRemainingSeconds") != null) {
+            dto.setCooldownRemainingSeconds(Long.parseLong(entries.get("cooldownRemainingSeconds").toString()));
+        }
     }
 
     @Override
@@ -80,15 +112,13 @@ public class AiMetricsRedisServiceImpl implements AiMetricsRedisService {
     @Override
     public void recordSlotSuccess(int slotIndex) {
         try {
-            AiSlotMetricDto dto = getSlotMetric(slotIndex);
-            if (dto != null) {
-                dto.setTotalRequests(dto.getTotalRequests() + 1);
-                dto.setSuccessCount(dto.getSuccessCount() + 1);
-                dto.setLastUsedAt(Instant.now().toString());
-                dto.setExhausted(false);
-                dto.setCooldownRemainingSeconds(0);
-                saveSlotMetric(dto);
-            }
+            String counterKey = REDIS_KEY_SLOT_PREFIX + slotIndex + REDIS_KEY_SLOT_COUNTERS_SUFFIX;
+            redisTemplate.opsForHash().increment(counterKey, "totalRequests", 1L);
+            redisTemplate.opsForHash().increment(counterKey, "successCount", 1L);
+            redisTemplate.opsForHash().put(counterKey, "lastUsedAt", Instant.now().toString());
+            redisTemplate.opsForHash().put(counterKey, "isExhausted", "false");
+            redisTemplate.opsForHash().put(counterKey, "cooldownRemainingSeconds", "0");
+            redisTemplate.expire(counterKey, METRIC_TTL);
         } catch (Exception e) {
             log.debug("[AiMetricsRedis] Failed to record success for slot {}: {}", slotIndex, e.getMessage());
         }
@@ -97,16 +127,16 @@ public class AiMetricsRedisServiceImpl implements AiMetricsRedisService {
     @Override
     public void recordSlotFailure(int slotIndex, String errorMessage, long cooldownRemainingSeconds) {
         try {
-            AiSlotMetricDto dto = getSlotMetric(slotIndex);
-            if (dto != null) {
-                dto.setTotalRequests(dto.getTotalRequests() + 1);
-                dto.setFailureCount(dto.getFailureCount() + 1);
-                dto.setLastError(errorMessage);
-                dto.setLastUsedAt(Instant.now().toString());
-                dto.setExhausted(cooldownRemainingSeconds > 0);
-                dto.setCooldownRemainingSeconds(Math.max(0, cooldownRemainingSeconds));
-                saveSlotMetric(dto);
+            String counterKey = REDIS_KEY_SLOT_PREFIX + slotIndex + REDIS_KEY_SLOT_COUNTERS_SUFFIX;
+            redisTemplate.opsForHash().increment(counterKey, "totalRequests", 1L);
+            redisTemplate.opsForHash().increment(counterKey, "failureCount", 1L);
+            if (errorMessage != null) {
+                redisTemplate.opsForHash().put(counterKey, "lastError", errorMessage);
             }
+            redisTemplate.opsForHash().put(counterKey, "lastUsedAt", Instant.now().toString());
+            redisTemplate.opsForHash().put(counterKey, "isExhausted", String.valueOf(cooldownRemainingSeconds > 0));
+            redisTemplate.opsForHash().put(counterKey, "cooldownRemainingSeconds", String.valueOf(Math.max(0, cooldownRemainingSeconds)));
+            redisTemplate.expire(counterKey, METRIC_TTL);
         } catch (Exception e) {
             log.debug("[AiMetricsRedis] Failed to record failure for slot {}: {}", slotIndex, e.getMessage());
         }
@@ -119,6 +149,7 @@ public class AiMetricsRedisServiceImpl implements AiMetricsRedisService {
             if (indices != null) {
                 for (String idx : indices) {
                     redisTemplate.delete(REDIS_KEY_SLOT_PREFIX + idx);
+                    redisTemplate.delete(REDIS_KEY_SLOT_PREFIX + idx + REDIS_KEY_SLOT_COUNTERS_SUFFIX);
                 }
             }
             redisTemplate.delete(REDIS_KEY_SLOTS_SET);

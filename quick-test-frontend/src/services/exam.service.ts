@@ -17,6 +17,7 @@ import type {
   QuestionCreateRequest,
   QuestionUpdateRequest,
   MediaUploadResponse,
+  TeacherMediaSignatureResponse,
   QuestionBankItem,
   QuestionImportRequest,
 } from '@/types/question';
@@ -294,6 +295,69 @@ export const examService = {
       }
     );
     return response.data.data;
+  },
+
+  /**
+   * Requests a short-lived signed upload signature from the backend for direct
+   * browser-to-Cloudinary image uploads without buffering bytes in JVM memory.
+   */
+  async getMediaUploadSignature(
+    folderType: 'questions' | 'options' = 'questions'
+  ): Promise<TeacherMediaSignatureResponse> {
+    const response = await apiClient.post<ApiResponse<TeacherMediaSignatureResponse>>(
+      '/teacher/media/upload-signature',
+      null,
+      { params: { folderType }, showSuccessToast: false }
+    );
+    return response.data.data;
+  },
+
+  /**
+   * Validates file size/type client-side and uploads an image directly to Cloudinary
+   * using a backend-issued signature.
+   */
+  async uploadMediaDirect(
+    file: File,
+    folderType: 'questions' | 'options' = 'questions'
+  ): Promise<{ url: string; publicId: string }> {
+    const maxBytes = 3 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      throw new Error(`Ảnh "${file.name}" vượt quá giới hạn 3MB sau khi nén.`);
+    }
+
+    const allowedExt = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const mimeOk = file.type.startsWith('image/');
+    if (!mimeOk && !allowedExt.includes(ext)) {
+      throw new Error(`Định dạng ảnh "${file.name}" không được hỗ trợ.`);
+    }
+
+    const sig = await this.getMediaUploadSignature(folderType);
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('api_key', sig.apiKey);
+    formData.append('timestamp', sig.timestamp.toString());
+    formData.append('signature', sig.signature);
+    formData.append('folder', sig.folder);
+    formData.append('allowed_formats', sig.allowedFormats);
+    formData.append('transformation', sig.transformation);
+
+    const uploadUrl = `https://api.cloudinary.com/v1_1/${sig.cloudName}/image/upload`;
+    const res = await fetch(uploadUrl, {
+      method: 'POST',
+      body: formData,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Tải ảnh "${file.name}" lên Cloudinary thất bại: ${errText}`);
+    }
+
+    const data = await res.json();
+    return {
+      url: data.secure_url,
+      publicId: data.public_id,
+    };
   },
 
   /**

@@ -25,6 +25,7 @@ import com.quicktest.modules.assessment.repository.ExamRepository;
 import com.quicktest.modules.assessment.repository.QuestionRepository;
 import com.quicktest.modules.iam.entity.User;
 import com.quicktest.modules.session.service.RedisExamSessionService;
+import org.springframework.http.HttpStatus;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -70,6 +71,31 @@ public class QuestionServiceImpl implements QuestionService {
         }
     }
 
+    /**
+     * Ensures external image URLs belong to this application's Cloudinary account.
+     * Internal placeholders ("pending:upload") and empty values are allowed.
+     */
+    private void validateImageUrl(String imageUrl) {
+        if (imageUrl == null || imageUrl.isBlank()) {
+            return;
+        }
+        String trimmed = imageUrl.trim();
+        if ("pending:upload".equals(trimmed)) {
+            return;
+        }
+        if (cloudinaryProperties == null || cloudinaryProperties.getCloudName() == null
+                || cloudinaryProperties.getCloudName().isBlank()) {
+            return;
+        }
+        String expectedPrefix = "https://res.cloudinary.com/"
+                + cloudinaryProperties.getCloudName().trim() + "/image/upload/";
+        if (!trimmed.startsWith(expectedPrefix)) {
+            throw new AppException(
+                    "Invalid imageUrl: only Cloudinary URLs for this application are permitted",
+                    HttpStatus.BAD_REQUEST);
+        }
+    }
+
     @Override
     @Transactional
     @AuditLog(module = "QUESTION", action = "ADD_QUESTION")
@@ -89,6 +115,9 @@ public class QuestionServiceImpl implements QuestionService {
         // Validate question must have either text content or an image URL
         boolean hasContent = request.getContent() != null && !request.getContent().trim().isEmpty();
         boolean hasImage = request.getImageUrl() != null && !request.getImageUrl().trim().isEmpty();
+        if (hasImage) {
+            validateImageUrl(request.getImageUrl());
+        }
         validateQuestionMedia(request.getImageUrl(), request.getImagePublicId());
         if (!hasContent && !hasImage) {
             throw new AppException("Question must have either text content or an image URL");
@@ -129,6 +158,9 @@ public class QuestionServiceImpl implements QuestionService {
             for (AnswerOptionDto optionDto : request.getOptions()) {
                 boolean hasOptContent = optionDto.getContent() != null && !optionDto.getContent().trim().isEmpty();
                 boolean hasOptImage = optionDto.getImageUrl() != null && !optionDto.getImageUrl().trim().isEmpty();
+                if (hasOptImage) {
+                    validateImageUrl(optionDto.getImageUrl());
+                }
                 if (!hasOptContent && !hasOptImage) {
                     throw new AppException("Answer option must have either text content or an image URL");
                 }
@@ -223,6 +255,9 @@ public class QuestionServiceImpl implements QuestionService {
         }
 
         question.setContent(hasContent ? request.getContent().trim() : null);
+        if (hasImage) {
+            validateImageUrl(request.getImageUrl());
+        }
         question.setImageUrl(hasImage ? request.getImageUrl().trim() : null);
         question.setImagePublicId(request.getImagePublicId() != null ? request.getImagePublicId().trim() : null);
         question.setQuestionType(request.getQuestionType());
@@ -299,6 +334,9 @@ public class QuestionServiceImpl implements QuestionService {
                 AnswerOptionDto optionDto = newOptionDtos.get(i);
                 boolean hasOptContent = optionDto.getContent() != null && !optionDto.getContent().trim().isEmpty();
                 boolean hasOptImage = optionDto.getImageUrl() != null && !optionDto.getImageUrl().trim().isEmpty();
+                if (hasOptImage) {
+                    validateImageUrl(optionDto.getImageUrl());
+                }
                 if (!hasOptContent && !hasOptImage) {
                     throw new AppException("Answer option must have either text content or an image URL");
                 }
@@ -317,6 +355,9 @@ public class QuestionServiceImpl implements QuestionService {
                     AnswerOptionDto optionDto = newOptionDtos.get(i);
                     boolean hasOptContent = optionDto.getContent() != null && !optionDto.getContent().trim().isEmpty();
                     boolean hasOptImage = optionDto.getImageUrl() != null && !optionDto.getImageUrl().trim().isEmpty();
+                    if (hasOptImage) {
+                        validateImageUrl(optionDto.getImageUrl());
+                    }
                     if (!hasOptContent && !hasOptImage) {
                         throw new AppException("Answer option must have either text content or an image URL");
                     }

@@ -16,7 +16,7 @@
      - **Chấm điểm thủ công (Manual Grading):** Giáo viên vào biểu ghi bài làm theo đề thi hoặc theo từng câu hỏi (`Question-Centric Grading`) để chấm điểm và nhận xét.
      - **Chấm điểm tự động bằng AI (AI Grading with Google Gemini):** Hàng đợi đơn luồng bất đồng bộ kết hợp khóa phân tán Redis Lock cho từng đề thi. AI phân tích ngữ nghĩa, so khớp bài làm với đáp án mẫu (`sampleAnswer`) và biểu điểm (`gradingRubric`) để gợi ý điểm số, độ tương đồng ngữ nghĩa (`aiSimilarityScore`) và giải thích sư phạm chi tiết (`aiGradingExplanation`).
 - **Soạn đề thi thông minh bằng AI (AI Document-to-Exam Generation):**
-  - Trích xuất tài liệu bài học đa định dạng (PDF, DOCX, TXT) bằng Apache Tika & PDFBox.
+  - Trích xuất tài liệu bài học đa định dạng (PDF, DOCX, TXT/MD) bằng Apache POI & PDFBox 3.x (đọc PDF qua file tạm + `IOUtils.createTempFileOnlyStreamCache()` và đọc TXT/MD theo stream giới hạn độ dài để tối ưu RAM 512MB).
   - Phân tích cấu trúc sư phạm và tạo câu hỏi tự động theo độ khó (`EASY`, `MEDIUM`, `HARD`, `BALANCED`) và ngôn ngữ (`vi`, `en`).
   - Cơ chế **Adaptive Multi-Pass & Rotation Continuation**: Chia đợt tạo an toàn (tối đa 15 câu/lượt để không chạm trần 8,192 tokens của Gemini), tự động xoay API key/model kế tiếp, đưa danh sách câu đã tạo vào prompt để chống trùng lặp, và fallback giữ nguyên các câu hỏi hoàn chỉnh thu thập được.
   - Giáo viên xem trước, chỉnh sửa hoặc chọn lọc trực tiếp trên giao diện trước khi commit vào đề thi.
@@ -29,10 +29,11 @@
   - **Backend:** Spring Boot 3.4.x, Java 21, Spring Data JPA, Hibernate, Spring Security (JWT & OAuth2 Resource Server), Spring WebSocket.
   - **AI Engine:** Google Gemini API (1.5 Flash, 2.0 Flash Lite, 1.5 Pro) qua GeminiRotationService.
   - **Caching & Locks:** Redis 7.x (Session cache, Timer server-side, Distributed Locks cho đề thi và người dùng, TPM/RPM Sliding Window, AI Tasks cache 48h).
-  - **Database:** PostgreSQL (ACID persistence, UUID primary keys, Optimistic Locking, Full-Text Search).
-  - **Storage:** Cloudinary (Lưu trữ ảnh câu hỏi và đáp án).
+  - **Database:** PostgreSQL (ACID persistence, UUID primary keys, Optimistic Locking, Full-Text Search) quản lý schema bằng **Flyway Migrations** (`V1__baseline_schema.sql`, `V2__sync_constraints_and_indexes.sql`).
+  - **Storage:** Cloudinary — upload ảnh câu hỏi & đáp án theo cơ chế **Signed Direct Upload** (trình duyệt tải thẳng kèm `transformation=c_limit,w_1920,h_1920,q_auto`, Backend whitelist URL theo `https://res.cloudinary.com/{cloudName}/image/upload/`).
+  - **Export & 512MB RAM Tuning:** Xuất bảng điểm Excel bằng **Apache POI `SXSSFWorkbook(100)`** (`dispose()` dọn file tạm) và cô lập RabbitMQ media queue ở `prefetch=1, concurrency=1`.
   - **Logging:** Centralized Audit Logging (`system_logs`, ghi nhận IP, User Agent, Execution Time).
-  - **Frontend:** Next.js 16 (App Router) + TypeScript + Tailwind CSS v4 + Zustand + Axios + STOMP.js + Lucide Icons.
+  - **Frontend:** Next.js 16 (App Router) + TypeScript + Tailwind CSS v4 + Zustand + Axios + STOMP.js + Lucide Icons; tổ chức theo mô hình phân tách logic & giao diện với Custom Hooks (`src/hooks/`) và Sub-components theo vai trò (`src/components/{student,teacher,admin}/`).
 
 ---
 

@@ -29,6 +29,8 @@ import com.quicktest.modules.session.entity.ExamAttempt;
 import com.quicktest.modules.session.entity.GradingStatus;
 import com.quicktest.modules.session.repository.CandidateAnswerRepository;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.data.domain.Page;
@@ -38,6 +40,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -103,17 +106,17 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
         this.concurrencyLimiter = concurrencyLimiter;
     }
 
+    @Autowired(required = false)
+    private TransactionTemplate transactionTemplate;
+
     @Override
-    @Transactional
+    @Transactional(readOnly = true)
     public ExamGradingQuestionsResponse getQuestionsForGrading(UUID examId, User teacher) {
         log.info("Teacher {} fetching essay questions for grading in exam ID: {}", teacher.getId(), examId);
 
         Exam exam = examRepository.findByIdWithCreatedBy(examId)
                 .orElseThrow(() -> new ResourceNotFoundException("Exam", "id", examId));
         verifyExamOwnership(exam, teacher);
-
-        // Self-heal: auto-resolve any legacy empty pending essay answers for this exam
-        autoResolveEmptyPendingAnswersForExam(examId);
 
         Double totalPoints = questionRepository.sumPointsByExamId(examId);
         double examTotalPoints = totalPoints != null ? totalPoints : 0.0;
@@ -178,7 +181,7 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
     }
 
     @Override
-    @Transactional
+    @Transactional(readOnly = true)
     public QuestionSubmissionsDetailResponse getQuestionSubmissions(
             UUID questionId, GradingStatus filterStatus, Pageable pageable, User teacher) {
 
@@ -192,10 +195,6 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
         if (question.getQuestionType() != QuestionType.ESSAY_TEXT) {
             throw new AppException("Only essay questions support submission grading view", HttpStatus.BAD_REQUEST);
         }
-
-        // Self-heal: auto-resolve any legacy empty pending essay answers for this
-        // specific question
-        autoResolveEmptyPendingAnswers(questionId);
 
         // Use un-sorted PageRequest because the JPQL query defines its own
         // deterministic ORDER BY a.submitTime DESC NULLS LAST
@@ -469,17 +468,18 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
     }
 
     @Override
-    @Transactional
     public AiSingleGradeDto gradeSingleAnswerWithAi(UUID candidateAnswerId, User teacher) {
         log.info("Teacher {} requested AI grading for single candidate answer ID: {}", teacher.getId(),
                 candidateAnswerId);
 
+        // 1. Read required entities before invoking external HTTP call (never hold HikariCP connection during 60s HTTP)
         CandidateAnswer answer = candidateAnswerRepository.findById(candidateAnswerId)
                 .orElseThrow(() -> new ResourceNotFoundException("CandidateAnswer", "id", candidateAnswerId));
 
-        Exam exam = examRepository.findByIdWithCreatedBy(answer.getExamAttempt().getExam().getId())
-                .orElseThrow(
-                        () -> new ResourceNotFoundException("Exam", "id", answer.getExamAttempt().getExam().getId()));
+        UUID attemptId = answer.getExamAttempt().getId();
+        UUID examId = answer.getExamAttempt().getExam().getId();
+        Exam exam = examRepository.findByIdWithCreatedBy(examId)
+                .orElseThrow(() -> new ResourceNotFoundException("Exam", "id", examId));
         verifyExamOwnership(exam, teacher);
 
         if (answer.getExamAttempt().getStatus() == AttemptStatus.DISQUALIFIED) {
@@ -491,6 +491,14 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
             throw new AppException("Only essay questions can be evaluated by AI", HttpStatus.BAD_REQUEST);
         }
 
+        // Force-initialize lazy fields needed by Gemini prompt before leaving session
+        question.getContent();
+        question.getGradingRubric();
+        question.getSampleAnswer();
+        question.getPoints();
+        answer.getTextAnswer();
+
+        // 2. Call Gemini HTTP API outside any database transaction
         AiBatchGradingResultDto batchResult = geminiGradingService.gradeBatch(question, List.of(answer));
         if (batchResult == null || batchResult.getResults() == null || batchResult.getResults().isEmpty()) {
             throw new AppException("AI evaluation failed to produce a score", HttpStatus.INTERNAL_SERVER_ERROR);
@@ -500,13 +508,23 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
         double awarded = singleResult.getAwardedScore() != null ? singleResult.getAwardedScore() : 0.0;
         String feedback = singleResult.getFeedback() != null ? singleResult.getFeedback() : "AI Evaluated response.";
 
-        answer.setAwardedScore(awarded);
-        answer.setTeacherFeedback(feedback);
-        answer.setAiGradingExplanation(feedback);
-        answer.setGradingStatus(GradingStatus.GRADED);
-        candidateAnswerRepository.save(answer);
+        // 3. Open a short DB transaction solely to persist grade and finalize attempt
+        Runnable persistAction = () -> {
+            CandidateAnswer managedAnswer = candidateAnswerRepository.findById(candidateAnswerId)
+                    .orElseThrow(() -> new ResourceNotFoundException("CandidateAnswer", "id", candidateAnswerId));
+            managedAnswer.setAwardedScore(awarded);
+            managedAnswer.setTeacherFeedback(feedback);
+            managedAnswer.setAiGradingExplanation(feedback);
+            managedAnswer.setGradingStatus(GradingStatus.GRADED);
+            candidateAnswerRepository.save(managedAnswer);
+            asyncWorker.finalizeAffectedAttempts(Set.of(attemptId));
+        };
 
-        asyncWorker.finalizeAffectedAttempts(Set.of(answer.getExamAttempt().getId()));
+        if (transactionTemplate != null) {
+            transactionTemplate.executeWithoutResult(status -> persistAction.run());
+        } else {
+            persistAction.run();
+        }
 
         return singleResult;
     }
@@ -522,67 +540,6 @@ public class QuestionGradingServiceImpl implements QuestionGradingService {
         if (exam == null || exam.getCreatedBy() == null || teacher == null
                 || !exam.getCreatedBy().getId().equals(teacher.getId())) {
             throw new AppException("You do not have permission to grade or access this exam", HttpStatus.FORBIDDEN);
-        }
-    }
-
-    /**
-     * Automatically resolves pending essay answers that candidates left empty for a
-     * specific question.
-     * Transitions them to AUTO_GRADED with 0 score and finalizes attempts if no
-     * pending questions remain.
-     */
-    private void autoResolveEmptyPendingAnswers(UUID questionId) {
-        try {
-            List<CandidateAnswer> emptyAnswers = candidateAnswerRepository.findEmptyPendingByQuestionId(questionId);
-            if (!emptyAnswers.isEmpty()) {
-                Set<UUID> affectedAttemptIds = new HashSet<>();
-                for (CandidateAnswer ca : emptyAnswers) {
-                    ca.setAwardedScore(0.0);
-                    ca.setGradingStatus(GradingStatus.AUTO_GRADED);
-                    ca.setTeacherFeedback("Thí sinh không làm bài (để trống)");
-                    if (ca.getExamAttempt() != null) {
-                        affectedAttemptIds.add(ca.getExamAttempt().getId());
-                    }
-                }
-                candidateAnswerRepository.saveAll(emptyAnswers);
-                if (!affectedAttemptIds.isEmpty()) {
-                    asyncWorker.finalizeAffectedAttempts(affectedAttemptIds);
-                }
-                log.info("Auto-resolved {} empty pending essay answers for question ID: {}", emptyAnswers.size(),
-                        questionId);
-            }
-        } catch (Exception ex) {
-            log.warn("Failed to auto-resolve empty pending answers for question {}: {}", questionId, ex.getMessage());
-        }
-    }
-
-    /**
-     * Automatically resolves pending essay answers that candidates left empty
-     * across an entire exam.
-     * Transitions them to AUTO_GRADED with 0 score and finalizes attempts if no
-     * pending questions remain.
-     */
-    private void autoResolveEmptyPendingAnswersForExam(UUID examId) {
-        try {
-            List<CandidateAnswer> emptyAnswers = candidateAnswerRepository.findEmptyPendingByExamId(examId);
-            if (!emptyAnswers.isEmpty()) {
-                Set<UUID> affectedAttemptIds = new HashSet<>();
-                for (CandidateAnswer ca : emptyAnswers) {
-                    ca.setAwardedScore(0.0);
-                    ca.setGradingStatus(GradingStatus.AUTO_GRADED);
-                    ca.setTeacherFeedback("Thí sinh không làm bài (để trống)");
-                    if (ca.getExamAttempt() != null) {
-                        affectedAttemptIds.add(ca.getExamAttempt().getId());
-                    }
-                }
-                candidateAnswerRepository.saveAll(emptyAnswers);
-                if (!affectedAttemptIds.isEmpty()) {
-                    asyncWorker.finalizeAffectedAttempts(affectedAttemptIds);
-                }
-                log.info("Auto-resolved {} empty pending essay answers for exam ID: {}", emptyAnswers.size(), examId);
-            }
-        } catch (Exception ex) {
-            log.warn("Failed to auto-resolve empty pending answers for exam {}: {}", examId, ex.getMessage());
         }
     }
 }

@@ -83,13 +83,13 @@
 |:---|:---|:---|
 | **Core Framework** | Spring Boot 3.4.3 (Java 21 LTS) | Khung ứng dụng REST API & Micro-services |
 | **Persistence** | Spring Data JPA / Hibernate 6.x | Tương tác cơ sở dữ liệu quan hệ, Optimistic Locking |
-| **Database** | PostgreSQL 15+ | Cơ sở dữ liệu chính, hỗ trợ Full-Text Search FTS |
-| **In-Memory Cache** | Redis 7.x (Spring Data Redis) | Session cache, Timer, Distributed Lock, Token metrics, AI Task Snapshot |
-| **Messaging** | RabbitMQ / Spring AMQP | Hàng đợi tin nhắn nộp bài và sao chép ảnh bất đồng bộ |
+| **Database** | PostgreSQL 15+ & **Flyway** | Cơ sở dữ liệu chính, hỗ trợ Full-Text Search FTS và migration chuẩn hóa (`V1`, `V2`) |
+| **In-Memory Cache** | Redis 7.x (Spring Data Redis) | Session cache (0–1 DB query khi auto-save), Timer, Distributed Lock, Token metrics, AI Task Snapshot |
+| **Messaging** | RabbitMQ / Spring AMQP | Hàng đợi nộp bài, sao chép ảnh nhân bản đề và media queue cô lập (`prefetch=1, concurrency=1`) |
 | **AI Integration** | Google Gemini API (1.5 Flash, 2.0 Flash) | Phân tích bài giảng, tạo câu hỏi đề thi và chấm điểm tự luận |
 | **Security** | Spring Security 6.x, JJWT 0.12.6 | Xác thực Bearer JWT, phân quyền RBAC |
-| **Media Storage** | Cloudinary Java SDK 1.38.0 | Lưu trữ đám mây hình ảnh câu hỏi & đáp án |
-| **Office/PDF Parser**| Apache POI 5.3.0, Apache PDFBox 3.0.4 | Trích xuất file Word/PDF và xuất báo cáo Excel |
+| **Media Storage** | Cloudinary Java SDK 1.38.0 | **Signed Direct Upload** từ trình duyệt kèm transformation & whitelist URL |
+| **Office/PDF Parser**| Apache POI 5.3.0 (`SXSSFWorkbook`), Apache PDFBox 3.0.4 | Đọc Word/PDF (temp-file stream cache) và xuất báo cáo Excel streaming tối ưu 512MB RAM |
 | **System Diagnostics**| OSHI 6.4.13, Spring Boot Actuator | Giám sát phần cứng, RAM, Disk, Uptime |
 
 ---
@@ -216,6 +216,7 @@ Hệ thống hỗ trợ ghi đè cấu hình linh hoạt thông qua các biến 
 | `SPRING_DATASOURCE_URL` | `jdbc:postgresql://localhost:5432/quick_test_db` | URL kết nối PostgreSQL |
 | `SPRING_DATASOURCE_USERNAME` | `postgres` | Tài khoản cơ sở dữ liệu |
 | `SPRING_DATASOURCE_PASSWORD` | `your_password` | Mật khẩu cơ sở dữ liệu |
+| `SPRING_FLYWAY_ENABLED` | `true` | Bật/tắt Flyway migration tự động khi khởi động (`baseline-on-migrate=true`) |
 | `SPRING_DATA_REDIS_HOST` | `localhost` | Địa chỉ máy chủ Redis |
 | `SPRING_DATA_REDIS_PORT` | `6379` | Cổng máy chủ Redis |
 | `SPRING_RABBITMQ_HOST` | `localhost` | Địa chỉ máy chủ RabbitMQ |

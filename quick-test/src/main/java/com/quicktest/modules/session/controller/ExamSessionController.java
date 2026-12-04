@@ -57,7 +57,7 @@ public class ExamSessionController {
             @RequestHeader(value = "X-Guest-Identifier", required = false) String guestHeader,
             @RequestHeader(value = "X-Exam-Session-Token", required = false) String sessionToken) {
 
-        User userEntity = resolveUser(currentUser);
+        User userEntity = resolveLightUser(currentUser);
         String resolvedGuestId = resolveGuestIdentifier(guestIdentifier, guestHeader);
 
         examSessionService.saveDraft(attemptId, request, userEntity, resolvedGuestId, sessionToken);
@@ -124,6 +124,22 @@ public class ExamSessionController {
         SubmitResultResponse response = examSessionService.getSubmissionResult(attemptId, userEntity, resolvedGuestId);
 
         return ResponseEntity.ok(ApiResponse.success(response, "Submission result retrieved successfully"));
+    }
+
+    /**
+     * Helper to resolve a lightweight User from UserDetailsImpl without hitting the database on hot paths.
+     */
+    private User resolveLightUser(UserDetailsImpl currentUser) {
+        if (currentUser == null || currentUser.getId() == null) {
+            return null;
+        }
+        return User.builder()
+                .id(currentUser.getId())
+                .username(currentUser.getUsername())
+                .email(currentUser.getEmail())
+                .fullName(currentUser.getFullName())
+                .role(currentUser.getRole())
+                .build();
     }
 
     /**

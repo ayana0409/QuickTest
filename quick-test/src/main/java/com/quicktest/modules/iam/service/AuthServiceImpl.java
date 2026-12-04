@@ -21,6 +21,8 @@ import com.quicktest.core.security.sso.QuickBiteTokenValidator;
 import com.quicktest.core.security.sso.QuickBiteUserClaims;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -31,7 +33,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Implementation of AuthService applying Domain-Driven Design principles.
@@ -75,10 +76,14 @@ public class AuthServiceImpl implements AuthService {
                 email,
                 encodedPassword,
                 request.getFullName().trim(),
-                request.getRole()
-        );
+                request.getRole());
 
-        User savedUser = userRepository.save(newUser);
+        User savedUser;
+        try {
+            savedUser = userRepository.save(newUser);
+        } catch (DataIntegrityViolationException ex) {
+            throw new UserAlreadyExistsException("Username or email is already registered");
+        }
 
         return issueAuthTokens(savedUser);
     }
@@ -91,8 +96,7 @@ public class AuthServiceImpl implements AuthService {
 
         // 1. Authenticate user via AuthenticationManager
         Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(usernameOrEmail, request.getPassword())
-        );
+                new UsernamePasswordAuthenticationToken(usernameOrEmail, request.getPassword()));
 
         SecurityContextHolder.getContext().setAuthentication(authentication);
 
@@ -166,16 +170,14 @@ public class AuthServiceImpl implements AuthService {
                 user.getUsername(),
                 user.getEmail(),
                 user.getRole().name(),
-                currentVersion
-        );
+                currentVersion);
         String newRefreshToken = jwtTokenProvider.generateRefreshToken(
                 user.getId(),
                 user.getUsername(),
                 user.getEmail(),
                 currentVersion,
                 familyId != null ? familyId : java.util.UUID.randomUUID().toString(),
-                nextJti
-        );
+                nextJti);
 
         return AuthResponse.builder()
                 .accessToken(newAccessToken)
@@ -298,16 +300,14 @@ public class AuthServiceImpl implements AuthService {
                 user.getUsername(),
                 user.getEmail(),
                 user.getRole().name(),
-                tokenVersion
-        );
+                tokenVersion);
         String refreshToken = jwtTokenProvider.generateRefreshToken(
                 user.getId(),
                 user.getUsername(),
                 user.getEmail(),
                 tokenVersion,
                 familyId,
-                refreshJti
-        );
+                refreshJti);
 
         if (tokenRevocationService != null) {
             tokenRevocationService.registerRefreshToken(
