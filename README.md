@@ -11,7 +11,7 @@
 ```
 QuickTest Workspace
 ├── quick-test/                  # Backend Service (Spring Boot, Java)
-├── quick-test-frontend/         # Frontend Client (Next.js 16, Tailwind v4)
+├── quick-test-frontend/         # Frontend Client (Next.js, Tailwind CSS)
 ├── bruno/                       # Bruno API Test Suite
 ├── API_ENDPOINTS.md             # Đặc tả chi tiết 100+ RESTful Endpoints & WebSocket Protocols
 ├── quick-test-architecture.md   # Tài liệu Kiến trúc Hệ thống & AI Rotation Engine
@@ -25,7 +25,7 @@ QuickTest Workspace
 ### 1. Phân hệ Thí sinh & Phòng thi Chống gian lận (Candidate & Proctoring)
 - **Vào thi tức thì (Guest Access):** Không bắt buộc tạo tài khoản, chỉ cần Mã truy cập đề thi (`accessCode`).
 - **Phòng thi cưỡng chế Fullscreen:** Tự động phát hiện và cảnh báo vi phạm khi thoát màn hình.
-- **Viễn trắc giám sát (Proctoring Telemetry):** Theo dõi chuyển tab (`TAB_SWITCH`), mở công cụ nhà phát triển (`DEVTOOLS_OPEN`), đếm số lần vi phạm và tự động đình chỉ nếu vượt ngưỡng cho phép.
+- **Viễn trắc giám sát (Proctoring Telemetry):** Theo dõi chuyển tab (`TAB_SWITCH`), mất focus cửa sổ (`WINDOW_BLUR`), đa màn hình (`MULTI_SCREEN_DETECTED`), mở công cụ nhà phát triển (`DEVTOOLS_OPEN`), giám sát khuôn mặt qua webcam (MediaPipe AI), đếm số lần vi phạm và tự động đình chỉ nếu vượt ngưỡng cho phép. Kết nối thời gian thực qua **QuickNotify (Go WebSocket Hub)** với cơ chế **Dual-WS Fallback** sang Spring STOMP (`/ws-exam`).
 - **Auto-Save Redis Buffering & Server-Sync Timer:** Tự động lưu đáp án sau mỗi thao tác chọn/nhập, đồng hồ đếm ngược đồng bộ chống tua giờ máy khách.
 
 ### 2. Phân hệ Giảng viên & Soạn đề Thông minh (Teacher Portal)
@@ -35,8 +35,9 @@ QuickTest Workspace
 - **Chấm thi linh hoạt (Attempt-Centric & Question-Centric):** Hỗ trợ chấm toàn diện hoặc chấm tập trung theo từng câu hỏi, kích hoạt AI chấm tự luận tự động và xuất bảng điểm Excel (`.xlsx`).
 
 ### 3. Phân hệ Quản trị viên (Admin Portal)
-- **Gemini Rotation Pool Manager (`/admin/ai`):** Quản lý động các API Key và Model slot (`gemini-1.5-flash`, `gemini-2.0-flash-lite`), giám sát Live Metrics Sliding Window RPM/TPM trên Redis.
+- **Gemini Rotation Pool Manager (`/admin/ai`):** Quản lý động các API Key và Model slot cấu hình từ Database, giám sát Live Metrics Sliding Window RPM/TPM trên Redis.
 - **Kiểm duyệt nội dung câu hỏi (`/admin/moderation`):** AI scan quét phát hiện câu hỏi độc hại/nhạy cảm chạy ngầm và cho phép Admin can thiệp thủ công.
+- **Quản trị cấu hình động & Media viễn trắc (`/admin/settings`, `/admin/media`):** Quản lý cấu hình hệ thống động (`system_configs` trên DB & Redis) và dọn dẹp ảnh bằng chứng viễn trắc trên Cloudinary.
 - **Nhật ký kiểm toán tập trung (Audit Logs) & Giám sát sức khỏe phần cứng (`/admin/health`):** PostgreSQL, Redis, JVM Uptime, CPU, RAM.
 
 ---
@@ -45,10 +46,11 @@ QuickTest Workspace
 
 | Thành phần | Công nghệ chính |
 |:---|:---|
-| **Backend** | Java 21, Spring Boot 3.4.3, Spring Security 6 (Stateless JWT), Spring Data JPA, Hibernate, WebSocket / STOMP |
-| **Frontend** | Next.js 16 (App Router), TypeScript, Tailwind CSS v4, Zustand, Axios |
-| **Database & Cache**| PostgreSQL 16 (Relational DB, B-Tree / GIN Indexes, **Flyway Migrations**), Redis 7 (Token Blacklist, Sliding Window Rate Limit, Distributed Lock, Auto-save Metadata 0–1 DB Query) |
-| **AI Integration** | Google Gemini API (1.5 Flash, 2.0 Flash Lite, 1.5 Pro) qua Dynamic Rotation Pool |
+| **Backend** | Java, Spring Boot, Spring Security (Stateless JWT + OAuth2/OIDC Resource Server), Spring Data JPA, Hibernate, WebSocket / STOMP (`/ws-exam`) |
+| **Frontend** | Next.js (App Router), React, TypeScript, Tailwind CSS, Zustand, Axios, MediaPipe (`@mediapipe/tasks-vision`), Recharts |
+| **Database & Cache**| PostgreSQL (Relational DB, B-Tree / GIN Indexes, **Flyway Migrations**), Redis (Token Blacklist, Sliding Window Rate Limit, Distributed Lock, Auto-save Metadata 0–1 DB Query, Proctoring Buffer) |
+| **Messaging & Realtime** | RabbitMQ (Spring AMQP — Async Submission, Exam Clone, Media Cleanup), **QuickNotify (Go WebSocket Hub)** với Dual-WS Fallback sang Spring STOMP |
+| **AI Integration** | Google Gemini API (đa model cấu hình động qua Dynamic Rotation Pool) |
 | **Object Storage** | Cloudinary API (**Signed Direct Upload** từ trình duyệt cho ảnh câu hỏi, đáp án & bằng chứng viễn trắc) |
 | **512MB RAM Tuning** | Apache POI `SXSSFWorkbook(100)` streaming Excel, PDFBox temp-file stream cache, JVM tuned (`-Xmx160m`) |
 | **API Testing** | Bruno Test Collection (`bruno/`) |
@@ -58,10 +60,11 @@ QuickTest Workspace
 ## 🚀 Hướng dẫn khởi chạy nhanh (Quick Start)
 
 ### Yêu cầu tiên quyết
-- **Java:** JDK 21 trở lên
-- **Node.js:** v20.x trở lên (khuyên dùng Node LTS)
-- **PostgreSQL:** Port 5432 (Database: `quicktest`)
+- **Java:** JDK (khuyên dùng bản LTS)
+- **Node.js:** Khuyên dùng bản LTS
+- **PostgreSQL:** Port 5432 (Database: `quick_test_db`)
 - **Redis Server:** Port 6379
+- **RabbitMQ:** Port 5672 (AMQP, tùy chọn port 15672 cho Management UI)
 
 ---
 
@@ -71,14 +74,14 @@ QuickTest Workspace
 # Di chuyển vào thư mục backend
 cd quick-test
 
-# Cấu hình biến môi trường trong file .env (hoặc application.yml)
-# DB_URL, DB_USERNAME, DB_PASSWORD, REDIS_HOST, JWT_SECRET, GEMINI_API_KEYS
+# Cấu hình biến môi trường trong file src/main/resources/application.properties (sao chép từ application.properties.example)
+# SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME, SPRING_DATASOURCE_PASSWORD, SPRING_DATA_REDIS_HOST, APP_JWT_SECRET, GEMINI_API_KEY
 
 # Khởi chạy ứng dụng bằng Maven Wrapper
 ./mvnw spring-boot:run
 ```
 *Backend sẽ lắng nghe tại: `http://localhost:8080`*  
-👉 **Chi tiết xem tại:** [quick-test/README.md](file:///d:/Workspace/QuickTest/quick-test/README.md)
+👉 **Chi tiết xem tại:** [quick-test/README.md](./quick-test/README.md)
 
 ---
 
@@ -97,7 +100,7 @@ npm install
 npm run dev
 ```
 *Giao diện người dùng sẽ khả dụng tại: `http://localhost:3000`*  
-👉 **Chi tiết xem tại:** [quick-test-frontend/README.md](file:///d:/Workspace/QuickTest/quick-test-frontend/README.md)
+👉 **Chi tiết xem tại:** [quick-test-frontend/README.md](./quick-test-frontend/README.md)
 
 ---
 
@@ -115,19 +118,20 @@ npm run dev
 
 ## 📚 Tài liệu kỹ thuật chi tiết
 
-- 📖 [Frontend Client Documentation](file:///d:/Workspace/QuickTest/quick-test-frontend/README.md)
-- ⚙️ [Backend Service Documentation](file:///d:/Workspace/QuickTest/quick-test/README.md)
-- 🔌 [REST API Specification (100+ Endpoints & WebSocket Protocols)](file:///d:/Workspace/QuickTest/API_ENDPOINTS.md)
-- 🏗️ [Hệ thống Kiến trúc & Cơ chế AI Gemini Pool](file:///d:/Workspace/QuickTest/quick-test-architecture.md)
-- 🔄 [Biểu đồ Luồng nghiệp vụ & Viễn trắc thời gian thực](file:///d:/Workspace/QuickTest/quick-test-system-flows.md)
-- 🧪 [Bộ kiểm thử tự động Bruno](file:///d:/Workspace/QuickTest/bruno)
+- 📖 [Frontend Client Documentation](./quick-test-frontend/README.md)
+- ⚙️ [Backend Service Documentation](./quick-test/README.md)
+- 🔌 [REST API Specification (118+ Endpoints & WebSocket Protocols)](./API_ENDPOINTS.md)
+- 🏗️ [Hệ thống Kiến trúc & Cơ chế AI Gemini Pool](./quick-test-architecture.md)
+- 🔄 [Biểu đồ Luồng nghiệp vụ & Viễn trắc thời gian thực](./quick-test-system-flows.md)
+- ⚡ [Tái cấu trúc Giám sát Vi phạm & Nộp bài (QuickNotify & Redis Buffer)](./proctoring-realtime-rearchitecture.md)
+- 🧪 [Bộ kiểm thử tự động Bruno](./bruno)
 
 ---
 
 ## 📄 Bản quyền & Giấy phép (License)
 
 Dự án này được phân phối dưới giấy phép **Proprietary & Confidential — All Rights Reserved**.  
-Toàn bộ mã nguồn, kiến trúc và tài sản trí tuệ thuộc quyền sở hữu của **Ayana0409 / QuickTest**. Nghiêm cấm sao chép, tái phân phối hoặc thương mại hóa mà không có sự đồng ý bằng văn bản của tác giả.
+Toàn bộ mã nguồn, kiến trúc và tài sản trí tuệ thuộc quyền sở hữu của **QuickTest**. Nghiêm cấm sao chép, tái phân phối hoặc thương mại hóa mà không có sự đồng ý bằng văn bản của tác giả.
 
 ---
 

@@ -1,6 +1,6 @@
-﻿# QuickTest Online Exam System - Comprehensive API Documentation
+# QuickTest Online Exam System - Comprehensive API Documentation
 
-Tài liệu đặc tả toàn bộ **118+ RESTful Endpoints & WebSocket Protocols** của hệ thống thi trực tuyến **QuickTest** (Spring Boot 3.x, PostgreSQL Full-Text Search, Redis, RabbitMQ, Cloudinary, Google Gemini AI, Centralized Audit Logging).
+Tài liệu đặc tả toàn bộ **118+ RESTful Endpoints & WebSocket Protocols** của hệ thống thi trực tuyến **QuickTest** (Spring Boot, PostgreSQL Full-Text Search, Redis, RabbitMQ, Cloudinary, Google Gemini AI, Centralized Audit Logging).
 
 ---
 
@@ -61,6 +61,7 @@ Tất cả các API đều bọc dữ liệu trả về trong cấu trúc chuẩ
 | 7 | | `POST` | `/api/auth/sso/quickbite/code` | `PUBLIC` | Trao đổi Authorization Code lấy token QuickTest (OIDC Redirect flow) |
 | 8 | | `PUT` | `/api/auth/profile` | Authenticated | Cập nhật thông tin cá nhân (họ tên) của tài khoản hiện tại |
 | 9 | | `PUT` | `/api/auth/password` | Authenticated | Đổi mật khẩu tài khoản hiện tại |
+| 10 | | `POST` | `/api/auth/logout` | Authenticated | Đăng xuất & thu hồi Access/Refresh Token trên Redis |
 | 10 | **Teacher Exams & Dashboard** | `GET` | `/api/teacher/dashboard` | `TEACHER` | Dashboard tổng quan KPI, tiến độ giảng dạy, đề thi ưu tiên & cảnh báo |
 | 11 | | `POST` | `/api/teacher/exams` | `TEACHER` | Tạo đề thi mới (DRAFT) |
 | 12 | | `GET` | `/api/teacher/exams` | `TEACHER` | Lấy danh sách đề thi của giáo viên (phân trang, lọc theo trạng thái/mã truy cập) |
@@ -83,7 +84,7 @@ Tất cả các API đều bọc dữ liệu trả về trong cấu trúc chuẩ
 | 29 | | `POST` | `/api/teacher/media/upload` | `TEACHER` | *(Deprecated)* Upload 1 file ảnh đồng bộ qua Backend lên Cloudinary |
 | 30 | | `POST` | `/api/teacher/media/batch-upload` | `TEACHER` | *(Deprecated)* Upload hàng loạt ảnh chạy nền (Async RabbitMQ, `prefetch=1`) |
 | 31 | | `GET` | `/api/teacher/media/batch/{batchId}/status` | `TEACHER` | Kiểm tra tiến độ upload batch & lấy danh sách URL |
-| 31 | **Candidate Session** | `GET` | `/api/public/exams` | `PUBLIC` | Khám phá tối đa 10 đề thi công khai mở tự do trên trang chủ (Redis Cache 60s) |
+| 32 | **Candidate Session** | `GET` | `/api/public/exams` | `PUBLIC` | Khám phá tối đa 10 đề thi công khai mở tự do trên trang chủ (Redis Cache 60s) |
 | 32 | | `POST` | `/api/session/start` | All (Student/Guest) | Bắt đầu hoặc khôi phục lượt thi, nhận đề thi masked |
 | 33 | | `PUT` | `/api/session/{attemptId}/save` | All (Student/Guest) | Auto-save câu trả lời đơn lẻ vào Redis Hash |
 | 34 | | `GET` | `/api/session/{attemptId}/resume` | All (Student/Guest) | Khôi phục bài làm kèm danh sách nháp đã lưu trong Redis |
@@ -166,7 +167,12 @@ Tất cả các API đều bọc dữ liệu trả về trong cấu trúc chuẩ
 | 111 | | `GET` | `/api/admin/proctoring-media/cleanup/status` | `ADMIN` | Kiểm tra tiến độ tác vụ dọn dẹp ảnh ngầm |
 | 112 | | `DELETE` | `/api/admin/proctoring-media/batch` | `ADMIN` | Xóa hàng loạt ảnh bằng chứng theo danh sách ID |
 | 113 | | `DELETE` | `/api/admin/proctoring-media/{id}` | `ADMIN` | Xóa một ảnh bằng chứng đơn lẻ |
-| 114 | **Realtime Protocols** | `WS` | `/ws/proctoring` | All (Student/Guest) | Kết nối và bắt tay STOMP WebSocket thời gian thực |
+| 114 | **Admin Dynamic Configs** | `GET` | `/api/admin/configs` | `ADMIN` | Lấy toàn bộ cấu hình hệ thống động (DB + Redis + Env source) |
+| 115 | | `GET` | `/api/admin/configs/{key}` | `ADMIN` | Lấy chi tiết một cấu hình hệ thống theo key |
+| 116 | | `PUT` | `/api/admin/configs/{key}` | `ADMIN` | Cập nhật giá trị cấu hình động vào DB & Redis cache |
+| 117 | | `DELETE` | `/api/admin/configs/{key}/reset` | `ADMIN` | Khôi phục cấu hình về giá trị mặc định từ Environment |
+| 118 | | `POST` | `/api/admin/configs/refresh-cache` | `ADMIN` | Tải lại toàn bộ cấu hình từ Database vào Redis cache |
+| 119 | **Realtime Protocols** | `WS` | `/ws-exam` (STOMP Fallback) / QuickNotify Go | All (Student/Guest) | Kết nối QuickNotify Go Primary WS hoặc bắt tay STOMP `/ws-exam` Fallback |
 | 115 | | `SEND` | `/app/proctoring/violation` | All (Student/Guest) | Gửi sự kiện vi phạm viễn trắc qua WebSocket |
 | 116 | | `SEND` | `/app/proctoring/heartbeat` | All (Student/Guest) | Gửi tín hiệu nhịp tim định kỳ giữ phiên làm bài |
 | 117 | | `SUB` | `/topic/exam/{examId}/proctoring` | `TEACHER` | Đăng ký nhận thông báo vi phạm trực tiếp của phòng thi |
@@ -422,6 +428,26 @@ Tất cả các API đều bọc dữ liệu trả về trong cấu trúc chuẩ
 - **Error Responses:**
   - `400 Bad Request`: `newPassword` và `confirmPassword` không trùng khớp, hoặc mật khẩu mới quá ngắn (< 6 ký tự).
   - `400 Bad Request`: Mật khẩu hiện tại (`oldPassword`) không chính xác.
+
+#### 1.10. Đăng xuất & Thu hồi Token (`POST /api/auth/logout`)
+- **Mô tả:** Vô hiệu hóa Access Token hiện tại theo `jti` trong Redis Blacklist và thu hồi chuỗi Refresh Token (nếu được cung cấp).
+- **Quyền hạn:** `Authenticated` (Yêu cầu JWT Token)
+- **Headers:** `Authorization: Bearer <access_token>`, `Content-Type: application/json`
+- **Request Body (Tùy chọn):**
+  ```json
+  {
+    "refreshToken": "<optional_refresh_token>"
+  }
+  ```
+- **Response (200 OK):**
+  ```json
+  {
+    "status": 200,
+    "message": "Logged out successfully",
+    "data": null,
+    "timestamp": "2026-11-13T11:25:00.000"
+  }
+  ```
 
 ---
 
@@ -690,7 +716,7 @@ Tất cả các API đều bọc dữ liệu trả về trong cấu trúc chuẩ
     "message": "Question image updated successfully",
     "data": {
       "id": "7662cbf7-fffa-4da6-a6fe-4fbe9cf2bbf6",
-      "imageUrl": "https://res.cloudinary.com/rg1alnza/image/upload/v1726/quick-test/questions/diagram.png",
+      "imageUrl": "https://res.cloudinary.com/your-cloud-name/image/upload/v1726/quick-test/questions/diagram.png",
       "imagePublicId": "quick-test/questions/diagram",
       "content": "Xác định tên đồ thị sau:",
       "points": 2.0
@@ -876,7 +902,7 @@ Tất cả các API đều bọc dữ liệu trả về trong cấu trúc chuẩ
     "status": 200,
     "message": "Media uploaded successfully",
     "data": {
-      "url": "https://res.cloudinary.com/rg1alnza/image/upload/quick-test/questions/cell.png",
+      "url": "https://res.cloudinary.com/your-cloud-name/image/upload/quick-test/questions/cell.png",
       "publicId": "quick-test/questions/cell",
       "originalFilename": "cell.png",
       "folder": "quick-test/questions",
@@ -2000,7 +2026,7 @@ Cung cấp cho thí sinh (học sinh / sinh viên đã đăng ký) khả năng t
 
 ---
 
-### Module 11: Quản Trị Hệ Thống - Quản Lý Nhật Ký Tập Trung (System Logs Management)
+### Module 11B: Quản Trị Hệ Thống - Quản Lý Nhật Ký Tập Trung (System Logs Management)
 
 Toàn bộ hoạt động quan trọng trong hệ thống (tạo/sửa/xóa bài thi, câu hỏi, nộp bài, đăng nhập, vi phạm viễn trắc, lỗi ngoại lệ hệ thống và tiến trình worker) được tự động ghi nhận tập trung vào bảng `system_logs` thông qua `SystemLoggingAspect` (AOP), bảo vệ thông tin nhạy cảm (auto-masking mật khẩu/token) và hỗ trợ tìm kiếm toàn văn PostgreSQL Full-Text Search (GIN index `idx_syslog_fts`) cùng phân trang 2 bước hiệu năng cao.
 
@@ -2236,7 +2262,7 @@ Toàn bộ hoạt động quan trọng trong hệ thống (tạo/sửa/xóa bài
 
 ---
 
-### Module 11: Soạn Đề Thi Tự Động Bằng AI (Teacher AI Document Quiz Generation)
+### Module 11C: Soạn Đề Thi Tự Động Bằng AI (Teacher AI Document Quiz Generation)
 
 #### 52. Đưa tài liệu vào hàng đợi tạo đề ngầm (`POST /api/teacher/ai-generate/from-document`)
 - **Mô tả:** Tải lên tệp tài liệu bài học (PDF, DOCX, TXT) hoặc nhập nội dung văn bản trực tiếp. Hệ thống xác thực kiểm tra khóa đơn luồng người dùng (mỗi giáo viên chỉ chạy 1 tác vụ AI tại một thời điểm), sau đó đưa tác vụ vào hàng đợi đơn luồng xử lý ngầm và trả về mã tiến trình ngay lập tức.
@@ -2490,7 +2516,7 @@ Toàn bộ hoạt động quan trọng trong hệ thống (tạo/sửa/xóa bài
           "slotIndex": 0,
           "keyName": "Primary Key",
           "maskedKey": "AIzaSy...4x8a",
-          "modelName": "gemini-1.5-flash",
+          "modelName": "<model-name>",
           "rpmCurrent": 1,
           "rpmMax": 15,
           "tpmCurrent": 3200,
@@ -2530,7 +2556,7 @@ Toàn bộ hoạt động quan trọng trong hệ thống (tạo/sửa/xóa bài
         "models": [
           {
             "id": "a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
-            "modelName": "gemini-1.5-flash",
+            "modelName": "<model-name>",
             "rpm": 15,
             "tpm": 1000000,
             "isActive": true,
@@ -2553,13 +2579,13 @@ Toàn bộ hoạt động quan trọng trong hệ thống (tạo/sửa/xóa bài
   ```json
   {
     "name": "Secondary Gemini Backup",
-    "apiKey": "AIzaSyAnotherKeyHere1234567890",
+    "apiKey": "YOUR_GEMINI_API_KEY",
     "provider": "GEMINI",
     "isActive": true,
     "orderIndex": 1,
     "models": [
       {
-        "modelName": "gemini-1.5-flash",
+        "modelName": "<model-name>",
         "rpm": 15,
         "tpm": 1000000,
         "isActive": true,
@@ -2618,7 +2644,7 @@ Toàn bộ hoạt động quan trọng trong hệ thống (tạo/sửa/xóa bài
 ---
 
 #### 65. Bật / Tắt kích hoạt Model Slot (`PATCH /api/admin/ai/models/{id}/toggle`)
-- **Mô tả:** Tắt hoặc bật một model cụ thể (ví dụ tạm dừng `gemini-1.5-pro` khi quá đắt, chỉ chạy `gemini-1.5-flash`).
+- **Mô tả:** Tắt hoặc bật một model cụ thể (ví dụ tạm dừng model chi phí cao, chỉ chạy model nhẹ).
 - **Quyền hạn:** `ADMIN`
 - **Headers:** `Authorization: Bearer <admin_jwt_token>`
 - **Response `200 OK`:**
@@ -3128,10 +3154,11 @@ Hệ thống quản lý, giám sát và dọn dẹp bằng chứng hình ảnh (
 
 QuickTest trang bị hệ thống giao tiếp 2 chiều (Bidirectional Realtime Communication) kết hợp giữa Spring WebSocket STOMP (Spring Boot) và trung tâm điều phối sự kiện thông lượng cao QuickNotify (Go WebSocket Hub).
 
-#### 18.1. Kết nối và Bắt tay STOMP WebSocket (`/ws/proctoring`)
-- **Endpoint kết nối:**
-  - Native WebSocket URL: `ws://localhost:8080/ws/proctoring`
-  - SockJS Fallback URL: `http://localhost:8080/ws/proctoring`
+#### 18.1. Kết nối và Bắt tay STOMP WebSocket (`/ws-exam`)
+- **Mô hình kết nối:** Client sử dụng **QuickNotify (Go WebSocket Hub)** làm kết nối chính (qua `quickNotifyWsUrl` & `realtimeToken`) và tự động Fallback sang Spring STOMP `/ws-exam` khi QuickNotify không khả dụng.
+- **Endpoint kết nối STOMP Fallback:**
+  - Native WebSocket URL: `ws://localhost:8080/ws-exam`
+  - SockJS Fallback URL: `http://localhost:8080/ws-exam`
 - **Cơ chế xác thực (STOMP Connect Header):**
   - Thí sinh đã đăng nhập:
     ```http
@@ -3199,6 +3226,58 @@ QuickTest trang bị hệ thống giao tiếp 2 chiều (Bidirectional Realtime 
 - **Mục đích:** Kênh thông báo riêng biệt cho từng thí sinh. Khi giám khảo thực hiện đình chỉ thi thủ công (`disqualifyAttempt`) hoặc hệ thống tự động khóa bài do vượt quá vi phạm cho phép, thông điệp khóa phòng thi sẽ được phát trực tiếp vào topic này để client lập tức hiển thị màn hình khóa.
 - **Destination Subscribe:** `/topic/exam/{examId}/attempt/{attemptId}`
 - **Nội dung thông điệp:** Chứa trạng thái `disqualified: true` kèm thông điệp giải thích lý do đình chỉ thi.
+
+---
+
+### Module 19: Quản Trị Cấu Hình Hệ Thống Động (Admin Dynamic System Configs)
+
+Cụm API cho phép Quản trị viên xem và cập nhật cấu hình động (`system_configs`) đồng bộ giữa PostgreSQL và Redis mà không cần khởi động lại ứng dụng (`AdminSystemConfigController`).
+
+#### 19.1. Lấy toàn bộ cấu hình hệ thống (`GET /api/admin/configs`)
+- **Quyền hạn:** `ADMIN`
+- **Response (200 OK):**
+  ```json
+  {
+    "status": 200,
+    "message": "System configurations retrieved successfully",
+    "data": [
+      {
+        "key": "app.rate-limit.global.limit",
+        "value": "120",
+        "defaultValue": "120",
+        "valueType": "INTEGER",
+        "category": "RATE_LIMIT",
+        "label": "Global Rate Limit",
+        "description": "Số request tối đa mỗi phút",
+        "source": "DATABASE",
+        "updatedAt": "2026-11-13T11:30:00",
+        "updatedBy": "admin"
+      }
+    ]
+  }
+  ```
+
+#### 19.2. Lấy chi tiết cấu hình theo key (`GET /api/admin/configs/{key}`)
+- **Quyền hạn:** `ADMIN`
+- **Response (200 OK):** Trả về đối tượng `SystemConfigDto`.
+
+#### 19.3. Cập nhật cấu hình động (`PUT /api/admin/configs/{key}`)
+- **Quyền hạn:** `ADMIN`
+- **Request Body:**
+  ```json
+  {
+    "value": "200"
+  }
+  ```
+- **Response (200 OK):** Trả về `SystemConfigDto` đã cập nhật trong PostgreSQL và Redis.
+
+#### 19.4. Khôi phục cấu hình về mặc định (`DELETE /api/admin/configs/{key}/reset`)
+- **Quyền hạn:** `ADMIN`
+- **Mô tả:** Xóa override trong Database và Redis, quay về dùng giá trị mặc định từ Environment.
+
+#### 19.5. Làm mới bộ nhớ đệm cấu hình (`POST /api/admin/configs/refresh-cache`)
+- **Quyền hạn:** `ADMIN`
+- **Mô tả:** Nạp lại toàn bộ cấu hình từ Database vào Redis cache.
 
 ---
 

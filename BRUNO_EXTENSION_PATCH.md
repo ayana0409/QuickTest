@@ -49,7 +49,7 @@ Tài liệu này ghi lại chi tiết nguyên nhân, vị trí file và cách kh
 
 Dự án đã tích hợp sẵn script tự động dò tìm thư mục extension và vá lại toàn bộ các file:
 
-Chỉ cần mở terminal tại thư mục gốc của dự án (`d:\Workspace\QuickTest`) và chạy:
+Chỉ cần mở terminal tại thư mục gốc của dự án (`<project-root>`) và chạy:
 
 ```bash
 npm run patch-bruno

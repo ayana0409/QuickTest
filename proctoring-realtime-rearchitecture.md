@@ -3,8 +3,7 @@
 ## QuickTest Proctoring & Submission Re-Architecture
 
 **Phiên bản:** 1.0.0  
-**Ngày tạo:** 06/11/2026  
-**Trạng thái:** In Review
+**Trạng thái:** Implemented (Đã triển khai)
 
 ---
 
@@ -107,7 +106,7 @@ Spring Boot STOMP WebSocket dùng mô hình **Thread-per-Connection** của Tomc
                   │                           │
 ┌─────────────────▼────────────┐ ┌────────────▼──────────────┐
 │   QUICKNOTIFY (Go)           │ │   SPRING STOMP WS (Java)  │
-│   ws://quicknotify/ws        │ │   /ws-proctoring (SockJS) │
+│   ws://quicknotify/ws        │ │   /ws-exam (SockJS)       │
 │   Goroutine-based Hub        │ │   [Standby only if needed]│
 └─────────────────▲────────────┘ └───────────────────────────┘
                   │ POST /api/v1/notify
@@ -137,7 +136,7 @@ Spring Boot STOMP WebSocket dùng mô hình **Thread-per-Connection** của Tomc
 └─────────────────────────────────────────────────────────────┘
               │                              │
    ┌──────────▼──────────┐       ┌───────────▼──────────────┐
-   │    REDIS 7           │       │    POSTGRESQL 16          │
+   │    REDIS             │       │    POSTGRESQL             │
    │                      │       │                           │
    │ attempt:{id}:        │       │ exam_attempts             │
    │   violation_count    │       │ violation_logs            │
@@ -358,7 +357,7 @@ export class ProctoringRealtimeManager {
     this.quickNotifySocket = null;
 
     this.stompClient = new StompClient({
-      webSocketFactory: () => new SockJS(`${this.stompBaseUrl}/ws-proctoring`),
+      webSocketFactory: () => new SockJS(`${this.stompBaseUrl}/ws-exam`),
       reconnectDelay: 5000,
       heartbeatIncoming: 4000,
       heartbeatOutgoing: 4000,
@@ -739,6 +738,8 @@ public class RedisProctoringService {
 ```
 
 ### 5.4. Controller thay thế ProctoringWebSocketController
+
+> **Ghi chú triển khai thực tế:** `ViolationIngestionController` trong mã nguồn đã tích hợp đầy đủ xác thực sở hữu (`CandidateAccessGuard` cho cả User và Guest), kiểm tra khóa phiên duy nhất (`X-Exam-Session-Token` chống thi nhiều thiết bị) và bổ sung endpoint `GET /api/session/{attemptId}/proctoring/upload-signature` cấp chữ ký Cloudinary Signed Direct Upload cho ảnh bằng chứng vi phạm.
 
 ```java
 // File: src/main/java/com/quicktest/modules/proctoring/controller/ViolationIngestionController.java

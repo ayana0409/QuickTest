@@ -16,24 +16,25 @@
      - **Chấm điểm thủ công (Manual Grading):** Giáo viên vào biểu ghi bài làm theo đề thi hoặc theo từng câu hỏi (`Question-Centric Grading`) để chấm điểm và nhận xét.
      - **Chấm điểm tự động bằng AI (AI Grading with Google Gemini):** Hàng đợi đơn luồng bất đồng bộ kết hợp khóa phân tán Redis Lock cho từng đề thi. AI phân tích ngữ nghĩa, so khớp bài làm với đáp án mẫu (`sampleAnswer`) và biểu điểm (`gradingRubric`) để gợi ý điểm số, độ tương đồng ngữ nghĩa (`aiSimilarityScore`) và giải thích sư phạm chi tiết (`aiGradingExplanation`).
 - **Soạn đề thi thông minh bằng AI (AI Document-to-Exam Generation):**
-  - Trích xuất tài liệu bài học đa định dạng (PDF, DOCX, TXT/MD) bằng Apache POI & PDFBox 3.x (đọc PDF qua file tạm + `IOUtils.createTempFileOnlyStreamCache()` và đọc TXT/MD theo stream giới hạn độ dài để tối ưu RAM 512MB).
+  - Trích xuất tài liệu bài học đa định dạng (PDF, DOCX, TXT/MD) bằng Apache POI & Apache PDFBox (đọc PDF qua file tạm + `IOUtils.createTempFileOnlyStreamCache()` và đọc TXT/MD theo stream giới hạn độ dài để tối ưu RAM 512MB).
   - Phân tích cấu trúc sư phạm và tạo câu hỏi tự động theo độ khó (`EASY`, `MEDIUM`, `HARD`, `BALANCED`) và ngôn ngữ (`vi`, `en`).
   - Cơ chế **Adaptive Multi-Pass & Rotation Continuation**: Chia đợt tạo an toàn (tối đa 15 câu/lượt để không chạm trần 8,192 tokens của Gemini), tự động xoay API key/model kế tiếp, đưa danh sách câu đã tạo vào prompt để chống trùng lặp, và fallback giữ nguyên các câu hỏi hoàn chỉnh thu thập được.
   - Giáo viên xem trước, chỉnh sửa hoặc chọn lọc trực tiếp trên giao diện trước khi commit vào đề thi.
 - **Hệ thống Xoay vòng Khóa AI Thông minh (Gemini Rotation Pool):**
-  - Cấu hình động đa khóa API Key và đa Model (`gemini-1.5-flash`, `gemini-2.0-flash-lite`, `gemini-1.5-pro`) từ Database với fallback biến môi trường.
+  - Cấu hình động đa khóa API Key và đa Model từ Database với fallback biến môi trường.
   - Giám sát hạn ngạch chủ động (Proactive Quota Window) theo dõi RPM và TPM qua Redis Sliding Window.
   - Tự động xoay sang slot khác khi gặp lỗi HTTP 429 (Rate Limit) hoặc máy chủ Google quá tải (HTTP 5xx).
   - Bảng điều khiển Admin theo dõi metrics thời gian thực và quản lý key/model.
 - **Công nghệ nền tảng:**
-  - **Backend:** Spring Boot 3.4.x, Java 21, Spring Data JPA, Hibernate, Spring Security (JWT & OAuth2 Resource Server), Spring WebSocket.
-  - **AI Engine:** Google Gemini API (1.5 Flash, 2.0 Flash Lite, 1.5 Pro) qua GeminiRotationService.
-  - **Caching & Locks:** Redis 7.x (Session cache, Timer server-side, Distributed Locks cho đề thi và người dùng, TPM/RPM Sliding Window, AI Tasks cache 48h).
-  - **Database:** PostgreSQL (ACID persistence, UUID primary keys, Optimistic Locking, Full-Text Search) quản lý schema bằng **Flyway Migrations** (`V1__baseline_schema.sql`, `V2__sync_constraints_and_indexes.sql`).
-  - **Storage:** Cloudinary — upload ảnh câu hỏi & đáp án theo cơ chế **Signed Direct Upload** (trình duyệt tải thẳng kèm `transformation=c_limit,w_1920,h_1920,q_auto`, Backend whitelist URL theo `https://res.cloudinary.com/{cloudName}/image/upload/`).
+  - **Backend:** Spring Boot, Java, Spring Data JPA, Hibernate, Spring Security (JWT & OAuth2 Resource Server), Spring WebSocket (`/ws-exam`), OSHI & Spring Boot Actuator.
+  - **Messaging & Realtime:** RabbitMQ (Spring AMQP — Async Submission, Exam Clone, Media Cleanup & Moderation) và **QuickNotify (Go WebSocket Hub)** với cơ chế **Dual-WS Fallback** sang Spring STOMP.
+  - **AI Engine:** Google Gemini API (đa model cấu hình động) qua GeminiRotationService.
+  - **Caching & Locks:** Redis (Session cache, Proctoring buffer, Token revocation blacklist, Timer server-side, Distributed Locks cho đề thi và người dùng, TPM/RPM Sliding Window, AI Tasks cache 48h).
+  - **Database & Dynamic Configs:** PostgreSQL (ACID persistence, UUID primary keys, Optimistic Locking, Full-Text Search) quản lý schema bằng **Flyway Migrations** (`V1__baseline_schema.sql`, `V2__sync_constraints_and_indexes.sql`), hỗ trợ cấu hình hệ thống động (`system_configs`) đồng bộ giữa DB và Redis.
+  - **Storage:** Cloudinary — upload ảnh câu hỏi, đáp án và bằng chứng viễn trắc theo cơ chế **Signed Direct Upload** (trình duyệt tải thẳng kèm `transformation=c_limit,w_1920,h_1920,q_auto`, Backend whitelist URL theo `https://res.cloudinary.com/{cloudName}/image/upload/`).
   - **Export & 512MB RAM Tuning:** Xuất bảng điểm Excel bằng **Apache POI `SXSSFWorkbook(100)`** (`dispose()` dọn file tạm) và cô lập RabbitMQ media queue ở `prefetch=1, concurrency=1`.
   - **Logging:** Centralized Audit Logging (`system_logs`, ghi nhận IP, User Agent, Execution Time).
-  - **Frontend:** Next.js 16 (App Router) + TypeScript + Tailwind CSS v4 + Zustand + Axios + STOMP.js + Lucide Icons; tổ chức theo mô hình phân tách logic & giao diện với Custom Hooks (`src/hooks/`) và Sub-components theo vai trò (`src/components/{student,teacher,admin}/`).
+  - **Frontend:** Next.js (App Router) + React + TypeScript + Tailwind CSS + Zustand + Axios + STOMP.js / Native WebSocket + MediaPipe (`@mediapipe/tasks-vision`) + Recharts + Lucide Icons; tổ chức theo mô hình phân tách logic & giao diện với Custom Hooks (`src/hooks/`) và Sub-components theo vai trò (`src/components/{student,teacher,admin}/`).
 
 ---
 
@@ -41,52 +42,54 @@
 
 ```text
 com.quicktest
-├── config/                         # Cấu hình Spring Security, Redis, WebSocket STOMP, JPA Auditing, RabbitMQ, GeminiPoolProperties
+├── config/                         # Cấu hình Spring Security, Redis, WebSocket STOMP (/ws-exam), RabbitMQ, GeminiPoolProperties, CacheConfig
 ├── core/                           # Thành phần hạ tầng dùng chung toàn hệ thống
 │   ├── common/                     # ApiResponse, PageResponse
-│   ├── controller/                 # HealthController (/api/health)
-│   ├── exception/                  # GlobalExceptionHandler, AppException, ResourceNotFoundException
+│   ├── config/                     # Cấu hình động (SystemConfig, SystemConfigRepository, SystemConfigService)
+│   ├── controller/                 # SystemPingController (/api/ping)
+│   ├── exception/                  # GlobalExceptionHandler, AppException, ResourceNotFoundException...
 │   ├── logging/                    # Centralized Audit Logging (SystemLog, @AuditLog, SystemLoggingAspect, SystemLogService, SystemLogRepository)
-│   ├── ratelimit/                  # Distributed Rate Limiting Subsystem (@RateLimit, Token Bucket, Sliding Window, RedisRateLimitService)
-│   ├── security/                   # JwtAuthenticationFilter, UserDetailsImpl, CustomAccessDeniedHandler
-│   ├── service/                    # GeminiRotationService, GeminiModelSlot, AiMetricsRedisService
-│   └── util/                       # Tiện ích mã hóa, chuỗi, thời gian, toán học
+│   ├── notify/                     # QuickNotifyDispatcherService, QuickNotifyTokenService
+│   ├── ratelimit/                  # Distributed Rate Limiting Subsystem (@RateLimit, GlobalRateLimitFilter, RedisRateLimitServiceImpl)
+│   ├── security/                   # JwtAuthenticationFilter, JwtTokenProvider, TokenRevocationService, UserDetailsImpl, JwtAccessDeniedHandler, sso/ (QuickBiteTokenValidator, QuickBiteUserClaims)
+│   ├── service/                    # GeminiRotationService, GeminiGradingService, AiModerationService, AiMetricsRedisService, CloudinaryStorageService, CloudinaryUploadConsumer, MediaBatchUploadService, MediaDeleteProducer/Consumer, UserAiTaskConcurrencyLimiter
+│   └── util/                       # GeminiTokenEstimator, NativeQueryResultUtils
 ├── modules/                        # Phân rã nghiệp vụ theo module độc lập
-│   ├── admin/                      # Quản trị hệ thống, người dùng, kỳ thi, log và AI
-│   │   ├── controller/             # AdminAiController, AdminQuestionModerationController, AdminSystemHealthController, AdminSystemLogController, AdminUserController, AdminExamController, AdminDashboardController
-│   │   ├── dto/                    # Các DTO quản trị AI, kiểm duyệt câu hỏi, logs, user, stats
+│   ├── admin/                      # Quản trị hệ thống, người dùng, kỳ thi, log, media, cấu hình động và AI
+│   │   ├── controller/             # AdminAiController, AdminQuestionModerationController, AdminSystemHealthController, AdminSystemLogController, AdminSystemConfigController, AdminProctoringMediaController, AdminUserController, AdminExamController, AdminDashboardController
+│   │   ├── dto/                    # Các DTO quản trị AI, kiểm duyệt, logs, user, stats, media
 │   │   ├── entity/                 # AiApiKey, AiModelConfigEntity
-│   │   ├── repository/             # AiApiKeyRepository, AiModelConfigEntityRepository
-│   │   └── service/                # AdminAiService, AdminQuestionModerationService, AdminSystemHealthService, AdminUserService, AdminService
+│   │   ├── repository/             # AiApiKeyRepository, AiModelConfigRepository
+│   │   └── service/                # AdminAiService, AdminQuestionModerationService, AdminSystemHealthService, AdminProctoringMediaService, AdminService, AiModerationProducer/Consumer/AsyncWorker
 │   ├── assessment/                 # Ngân hàng đề, câu hỏi và AI Document Generator
 │   │   ├── ai/                     # Phân hệ Soạn đề AI & Giám sát tác vụ ngầm
 │   │   │   ├── controller/         # AiGenerateController, TeacherAiTaskController
 │   │   │   ├── dto/                # AiGenerateQuizRequest, AiGeneratedQuestionDto, TeacherAiTaskDto...
 │   │   │   └── service/            # AiGenerateService, AiQuizGeneratorService, TeacherAiTaskService, DocumentParserService, AiQuizGeneratorAsyncWorker
-│   │   ├── controller/             # ExamController, QuestionController, TeacherMediaController, QuestionGradingController
+│   │   ├── controller/             # ExamController, PublicExamController, QuestionController, TeacherMediaController, QuestionGradingController
 │   │   ├── dto/                    # ExamCreateRequest, QuestionCreateRequest, AnswerOptionDto, ExamDetailResponse...
 │   │   ├── entity/                 # Exam, ExamStatus, Question, QuestionType, AnswerOption
 │   │   ├── repository/             # ExamRepository, QuestionRepository, AnswerOptionRepository
-│   │   └── service/                # ExamService, QuestionService, CloudinaryStorageService
+│   │   └── service/                # ExamService, QuestionService, ExamCloneConsumer
 │   ├── iam/                        # Xác thực & Quản lý danh tính
 │   │   ├── controller/             # AuthController
-│   │   ├── dto/                    # LoginRequest, RegisterRequest, AuthResponse, UserSummaryDto
+│   │   ├── dto/                    # LoginRequest, RegisterRequest, AuthResponse, UserSummaryDto...
 │   │   ├── entity/                 # User, Role, AuthProvider
 │   │   ├── repository/             # UserRepository
-│   │   └── service/                # AuthService
+│   │   └── service/                # AuthService, SsoUserProvisioningService
 │   ├── proctoring/                 # Viễn trắc giám sát & phát hiện gian lận
-│   │   ├── controller/             # CandidateProctoringController, TeacherProctoringController, ProctoringWebSocketController
+│   │   ├── controller/             # CandidateProctoringController, TeacherProctoringController, ViolationIngestionController, ProctoringWebSocketController
 │   │   ├── dto/                    # ViolationReportMessage, HeartbeatMessage, ViolationAlertMessage, AttemptMonitorResponse
 │   │   ├── entity/                 # ViolationLog, ViolationType
 │   │   ├── repository/             # ViolationLogRepository
-│   │   └── service/                # ProctoringService, ProctoringServiceImpl
+│   │   └── service/                # ProctoringService, ProctoringServiceImpl, RedisProctoringService, ProctoringQueryService
 │   └── session/                    # Phiên làm bài thi, nộp bài, chấm thi & báo cáo
-│       ├── controller/             # ExamSessionController, StudentAttemptController, TeacherGradingController
-│       ├── dto/                    # StartExamRequest, SaveAnswerRequest, SubmitExamRequest, GradeEssaySubmissionRequest
+│       ├── controller/             # ExamSessionController, StudentAttemptController, StudentDashboardController, TeacherDashboardController, TeacherGradingController
+│       ├── dto/                    # StartExamRequest, SaveAnswerRequest, SubmitExamRequest, GradeEssaySubmissionRequest...
 │       ├── entity/                 # ExamAttempt, AttemptStatus, CandidateAnswer, GradingStatus
 │       ├── repository/             # ExamAttemptRepository, CandidateAnswerRepository
 │       ├── scheduler/              # ExamLifecycleScheduler (Tự động rà soát đóng đề thi quá hạn)
-│       └── service/                # ExamSessionService, TeacherGradingService, QuestionGradingService, QuestionGradingAsyncWorker, RedisExamSessionService, ExamSubmissionProducer, ExamSubmissionConsumer, ExamExportService
+│       └── service/                # ExamSessionService, CandidateAccessGuard, ExamPersistenceService, StudentAttemptService, TeacherDashboardService, TeacherGradingService, QuestionGradingService, QuestionGradingAsyncWorker, RedisExamSessionService, ExamSubmissionProducer, ExamSubmissionConsumer, ExamExportService
 └── QuickTestApplication.java
 ```
 
@@ -97,16 +100,17 @@ com.quicktest
 | Bảng (Table) | Mô tả | Ràng buộc & Chỉ mục chính |
 | :--- | :--- | :--- |
 | **users** | Tài khoản nội bộ và tài khoản liên kết SSO (QuickBite/ABP). | `sso_subject_id` (Unique, Nullable), `email` (Unique), `username` (Unique, Nullable). Index: `idx_users_sso_sub`, `idx_users_email`. |
-| **exams** | Cấu hình kỳ thi, thời lượng, trạng thái phát hành, chống gian lận. | `access_code` (Unique), Index `(created_by, created_at)`. Hỗ trợ cờ proctoring (`is_proctoring_enabled`), ngưỡng vi phạm (`max_violations`) và bảo mật kết quả (`show_results_to_students`). |
+| **exams** | Cấu hình kỳ thi, thời lượng, trạng thái phát hành, chống gian lận, chế độ công khai. | `access_code` (Unique), Index `(created_by, created_at)`, `idx_exams_explore` `(status, is_private, end_time)`. Hỗ trợ cờ proctoring (`is_proctoring_enabled`, `is_camera_proctoring_enabled`), ngưỡng vi phạm (`max_violations`), chế độ riêng tư (`is_private`) và bảo mật kết quả (`show_results_to_students`). |
 | **questions** | Ngân hàng câu hỏi thuộc đề thi. Hỗ trợ 4 dạng câu hỏi, ảnh Cloudinary, kiểm duyệt nội dung của Admin. | FK `exam_id`, Index: `idx_questions_exam_order` `(exam_id, order_index)` và `idx_questions_moderation` `(is_safe, exam_id)`. Các cột: `image_url`, `sample_answer`, `grading_rubric`, `is_safe`, `reviewed_at`, `reviewed_by`. |
 | **answer_options** | Các đáp án lựa chọn cho câu hỏi trắc nghiệm. Hỗ trợ ảnh đính kèm. | FK `question_id`, Index: `idx_options_question_order` `(question_id, order_index)`. Hỗ trợ `image_url`, `image_public_id`, `is_correct`. |
 | **exam_attempts** | Phiên làm bài của thí sinh (User hoặc Guest). | Optimistic Lock `@Version`, Check Constraint: `(user_id IS NOT NULL) OR (guest_name IS NOT NULL AND guest_identifier IS NOT NULL)`. Index: `idx_attempts_user_exam`, `idx_attempts_guest_exam`. |
-| **candidate_answers** | Câu trả lời của thí sinh cho từng câu hỏi, lưu điểm AI, điểm giáo viên và giải thích. | Unique Constraint: `uk_candidate_answers_attempt_question` `(attempt_id, question_id)`. Index: `idx_ca_question_grading_status` `(question_id, grading_status)`. Các cột: `awarded_score`, `ai_suggested_score`, `ai_similarity_score`, `ai_grading_explanation`. |
+| **candidate_answers** | Câu trả lời của thí sinh cho từng câu hỏi, lưu điểm chấm, độ tương đồng AI và giải thích. | Unique Constraint: `uk_candidate_answers_attempt_question` `(attempt_id, question_id)`. Index: `idx_ca_question_grading_status` `(question_id, grading_status)`. Các cột: `awarded_score`, `ai_similarity_score`, `ai_grading_explanation`. |
 | **candidate_selected_options** | Bảng trung gian lưu danh sách đáp án chọn (Multiple Choice). | Composite PK: `(candidate_answer_id, option_id)`. |
-| **violation_logs** | Lịch sử ghi nhận gian lận (chuyển tab, thoát fullscreen, devtools, đình chỉ...). | FK `attempt_id`, Index: `idx_violations_attempt_time` `(attempt_id, timestamp)`. |
+| **violation_logs** | Lịch sử ghi nhận gian lận (chuyển tab, mất focus, đa màn hình, thoát fullscreen, devtools, webcam AI, đình chỉ...). | FK `attempt_id`, Index: `idx_violations_attempt_time` `(attempt_id, timestamp)`, `idx_violations_time` `(timestamp)`, `idx_violations_type_time` `(violation_type, timestamp)`. Lưu `evidence_url` (Cloudinary). |
 | **ai_api_keys** | Quản lý các khóa API Google Gemini của hệ thống (tương ứng entity `AiApiKey`). | `api_key` (TEXT), Index: `idx_ai_keys_active` `(is_active, order_index)`. |
 | **ai_models** | Cấu hình các model slot thuộc API Key, hạn ngạch RPM và TPM (tương ứng entity `AiModelConfigEntity`). | FK `ai_key_id`, Index: `idx_ai_models_key_active` `(ai_key_id, is_active, order_index)`. |
-| **system_logs** | Nhật ký kiểm toán tập trung ghi lại hoạt động người dùng và hệ thống. | Index: `created_at DESC`, `(module, action)`, `actor_id`, `level`, `status`. Lưu IP, User Agent, Execution Time. |
+| **system_logs** | Nhật ký kiểm toán tập trung ghi lại hoạt động người dùng và hệ thống. | Index: `created_at DESC`, `(module, action)`, `actor_id`, `level`, `status`, GIN FTS `idx_syslog_fts`. Lưu IP, User Agent, Execution Time. |
+| **system_configs** | Cấu hình động toàn hệ thống đồng bộ DB + Redis (bảo trì, khung giờ, rate limit...). | `config_key` (Unique), Index: `idx_system_configs_key`, `idx_system_configs_category`. |
 
 ---
 
@@ -161,6 +165,7 @@ public class User {
     private String username;
 
     // Nullable đối với người dùng đăng nhập qua SSO
+    @com.fasterxml.jackson.annotation.JsonIgnore
     @Column(nullable = true)
     private String password;
 
@@ -172,10 +177,14 @@ public class User {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
-    private Role role; // TEACHER, STUDENT
+    private Role role; // TEACHER, STUDENT, ADMIN
 
     @Builder.Default
     private Boolean isActive = true;
+
+    @Column(name = "token_version", nullable = false)
+    @Builder.Default
+    private Integer tokenVersion = 0;
 
     private LocalDateTime lastLoginAt;
 
@@ -285,12 +294,20 @@ public class Exam {
     private Boolean isProctoringEnabled = false; // Bật/tắt giám sát chống gian lận
 
     @Builder.Default
+    @Column(name = "is_camera_proctoring_enabled", nullable = false, columnDefinition = "boolean default false")
+    private Boolean isCameraProctoringEnabled = false; // Bật/tắt giám sát webcam AI (MediaPipe)
+
+    @Builder.Default
     @Column(name = "show_results_to_students", nullable = false, columnDefinition = "boolean default true")
     private Boolean showResultsToStudents = true; // Cấu hình cho phép học sinh xem điểm và đáp án
 
     @Builder.Default
     @Column(name = "max_violations", nullable = false, columnDefinition = "integer default 5")
     private Integer maxViolations = 5; // Số lần vi phạm tối đa trước khi tự động đình chỉ thi
+
+    @Builder.Default
+    @Column(name = "is_private", nullable = false, columnDefinition = "boolean default true")
+    private Boolean isPrivate = true; // Đề riêng tư (ẩn khỏi trang Khám phá, chỉ vào bằng mã)
 
     private LocalDateTime startTime; // Thời điểm bắt đầu mở thi
     private LocalDateTime endTime;   // Thời điểm đóng phòng thi
@@ -640,13 +657,15 @@ public class CandidateAnswer {
 package com.quicktest.modules.proctoring.entity;
 
 public enum ViolationType {
-    TAB_SWITCH,         // Chuyển tab trình duyệt
-    EXIT_FULLSCREEN,    // Thoát chế độ toàn màn hình
-    DEVTOOLS_OPEN,      // Cố tình mở Inspect / F12
-    NO_FACE_DETECTED,   // Không tìm thấy khuôn mặt trước webcam
-    MULTIPLE_FACES,     // Phát hiện nhiều hơn 1 khuôn mặt trong khung hình
-    COPY_PASTE_ATTEMPT, // Cố tình copy / paste nội dung
-    TEACHER_DISQUALIFY  // Giáo viên đình chỉ thủ công qua phòng giám sát
+    TAB_SWITCH,            // Chuyển tab trình duyệt
+    WINDOW_BLUR,           // Cửa sổ mất focus (click ra màn hình phụ / ứng dụng ngoài)
+    MULTI_SCREEN_DETECTED, // Phát hiện sử dụng nhiều màn hình mở rộng
+    EXIT_FULLSCREEN,       // Thoát chế độ toàn màn hình
+    DEVTOOLS_OPEN,         // Cố tình mở Inspect / F12
+    NO_FACE_DETECTED,      // Không tìm thấy khuôn mặt trước webcam
+    MULTIPLE_FACES,        // Phát hiện nhiều hơn 1 khuôn mặt trong khung hình
+    COPY_PASTE_ATTEMPT,    // Cố tình copy / paste nội dung
+    TEACHER_DISQUALIFY     // Giáo viên đình chỉ thủ công qua phòng giám sát
 }
 ```
 
@@ -665,7 +684,9 @@ import java.util.UUID;
 @Table(
     name = "violation_logs",
     indexes = {
-        @Index(name = "idx_violations_attempt_time", columnList = "attempt_id, timestamp")
+        @Index(name = "idx_violations_attempt_time", columnList = "attempt_id, timestamp"),
+        @Index(name = "idx_violations_time", columnList = "timestamp"),
+        @Index(name = "idx_violations_type_time", columnList = "violation_type, timestamp")
     }
 )
 @Getter
@@ -689,6 +710,9 @@ public class ViolationLog {
 
     @Column(columnDefinition = "TEXT")
     private String description;
+
+    @Column(name = "evidence_url", columnDefinition = "TEXT")
+    private String evidenceUrl;
 
     @CreationTimestamp
     @Column(updatable = false)
@@ -917,6 +941,81 @@ public class SystemLog {
 
 ---
 
+### 4.7. Core Infrastructure - `SystemConfig` (Dynamic Externalized Configuration)
+
+Quản trị cấu hình hệ thống động trong bảng `system_configs`, đồng bộ với Redis cache cho phép cập nhật runtime không cần khởi động lại:
+
+```java
+package com.quicktest.core.config.entity;
+
+import jakarta.persistence.*;
+import lombok.*;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
+
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+@Entity
+@Table(
+    name = "system_configs",
+    indexes = {
+        @Index(name = "idx_system_configs_key", columnList = "config_key", unique = true),
+        @Index(name = "idx_system_configs_category", columnList = "category")
+    }
+)
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class SystemConfig {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    private UUID id;
+
+    @Column(name = "config_key", nullable = false, unique = true, length = 128)
+    private String configKey;
+
+    @Column(name = "config_value", nullable = false, columnDefinition = "TEXT")
+    private String configValue;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "value_type", nullable = false, length = 32)
+    @Builder.Default
+    private SystemConfigValueType valueType = SystemConfigValueType.STRING;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "category", nullable = false, length = 64)
+    @Builder.Default
+    private SystemConfigCategory category = SystemConfigCategory.SYSTEM_GENERAL;
+
+    @Column(name = "label", nullable = false, length = 255)
+    private String label;
+
+    @Column(name = "description", columnDefinition = "TEXT")
+    private String description;
+
+    @Column(name = "is_encrypted", nullable = false)
+    @Builder.Default
+    private Boolean isEncrypted = false;
+
+    @Column(name = "updated_by", length = 100)
+    private String updatedBy;
+
+    @CreationTimestamp
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    @UpdateTimestamp
+    @Column(name = "updated_at", nullable = false)
+    private LocalDateTime updatedAt;
+}
+```
+
+---
+
 ## 5. Quy Trình Vận Hành & Chấm Điểm
 
 ### 5.1. Cơ chế phân loại thí sinh (Guest vs Logged User vs SSO)
@@ -942,7 +1041,7 @@ public class SystemLog {
      - Tác vụ được gửi vào hàng đợi xử lý bất đồng bộ đơn luồng (`aiGradingExecutor`) để đảm bảo không bị quá tải quota Gemini.
      - `QuestionGradingAsyncWorker` tính toán ngân sách token tối ưu (`getOptimalBatchTokenBudget`), chia các bài làm thành từng batch (tối đa 25 bài/batch để không vượt trần 8,192 tokens của Gemini).
      - Worker gọi Google Gemini qua `GeminiRotationService` kèm prompt chứa câu hỏi, rubric, đáp án mẫu và bài làm của học sinh.
-     - AI trả về điểm số đề xuất (`aiSuggestedScore`), độ tương đồng ngữ nghĩa (`aiSimilarityScore`) và lý do giải thích chi tiết (`aiGradingExplanation`).
+     - AI trả về điểm số gợi ý (được áp dụng/cập nhật vào `awardedScore`), độ tương đồng ngữ nghĩa (`aiSimilarityScore`) và lý do giải thích chi tiết (`aiGradingExplanation`).
      - Dữ liệu được lưu trực tiếp vào bảng `candidate_answers` và cập nhật tiến độ liên tục vào Redis Task Monitor.
 
 ### 5.3. Luồng Soạn Đề Thi Bằng AI (AI Document-to-Exam Generation)

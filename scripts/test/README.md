@@ -1,6 +1,6 @@
 # Hướng Dẫn Sử Dụng Bộ Kiểm Thử Tải K6 (QuickTest Load & Stress Testing)
 
-Bộ công cụ kiểm thử tải và chịu tải cao (Load & Stress Testing) cho hệ thống thi trực tuyến **QuickTest** (Spring Boot 3.x, Redis, RabbitMQ, PostgreSQL).
+Bộ công cụ kiểm thử tải và chịu tải cao (Load & Stress Testing) cho hệ thống thi trực tuyến **QuickTest** (Spring Boot, Redis, RabbitMQ, PostgreSQL).
 
 ---
 
@@ -105,7 +105,7 @@ Mở PowerShell tại thư mục dự án và gọi:
 
 ```powershell
 .\scripts\test\k6.exe run --vus 50 --duration 1m `
-  -e BASE_URL="http://100.76.224.64/quick-test-be/api" `
+  -e BASE_URL="http://localhost:8080/api" `
   -e ACCESS_CODE="EXAM01" `
   -e SUBMIT=true `
   .\scripts\test\k6_load_test.js
@@ -117,7 +117,7 @@ Mở PowerShell tại thư mục dự án và gọi:
 
 | Biến môi trường (`-e`) | Tham số PowerShell | Mặc định | Ý nghĩa & Mô tả |
 |:---|:---|:---:|:---|
-| `BASE_URL` | `-BaseUrl` | `http://100.76.224.64/quick-test-be` | Địa chỉ gốc Backend API (tự bổ sung `/api` nếu thiếu). |
+| `BASE_URL` | `-BaseUrl` | `http://localhost:8080` | Địa chỉ gốc Backend API (tự bổ sung `/api` nếu thiếu). |
 | `ACCESS_CODE` | `-AccessCode` | `""` (để trống) | Mã đề thi cần test. Nếu để trống: k6 tự động tìm hoặc tự tạo đề mới. |
 | `VUS` | `-Users` | `10` | Số lượng người dùng ảo chạy đồng thời (Virtual Users). |
 | `DURATION` | `-Duration` | `30s` | Thời gian chạy test (ví dụ: `30s`, `1m`, `5m`, `10m`). |

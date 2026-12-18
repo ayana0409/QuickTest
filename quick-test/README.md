@@ -1,7 +1,7 @@
 # QuickTest Backend Engine 🚀
 
 > **Core REST API & Background Processing Service for the QuickTest Online Exam Platform**  
-> Built with **Spring Boot 3.4.3**, **Java 21 LTS**, **PostgreSQL**, **Redis**, **RabbitMQ**, **Google Gemini AI**, and **Cloudinary**.
+> Built with **Spring Boot**, **Java**, **PostgreSQL**, **Redis**, **RabbitMQ**, **Google Gemini AI**, and **Cloudinary**.
 
 ---
 
@@ -27,7 +27,7 @@
 ## 2. Tính năng cốt lõi (Key Features)
 
 ### 🔐 1. Xác thực & Phân quyền (IAM & Security)
-- **Chuẩn JWT HMAC-SHA256:** Quản lý phiên làm việc không trạng thái (Stateless Authentication).
+- **Chuẩn JWT HMAC-SHA256 & Token Revocation:** Quản lý phiên làm việc không trạng thái (Stateless Authentication) kết hợp Redis Blacklist (`TokenRevocationService`), `tokenVersion` và Refresh Token Rotation.
 - **Phân quyền dựa trên vai trò (RBAC):** `ROLE_STUDENT`, `ROLE_TEACHER`, `ROLE_ADMIN`.
 - **Thí sinh vãng lai (Guest Mode):** Cho phép thí sinh không cần tài khoản tham gia làm bài thi chỉ với Tên, Mã định danh (MSSV/SĐT/Email) và Mã truy cập phòng thi (`accessCode`).
 - **Sẵn sàng kết nối Single Sign-On (SSO):** Đóng vai trò OAuth2/OIDC Resource Server, tương thích với ABP Framework / OpenIddict.
@@ -52,7 +52,7 @@
 
 ### 🤖 4. Phân hệ Trí tuệ Nhân tạo (Google Gemini AI Engine)
 - **Hệ thống Xoay vòng Khóa AI Thông minh (Gemini Rotation Pool):**
-  - Quản lý đa khóa API Key và đa model (`gemini-1.5-flash`, `gemini-2.0-flash-lite`, `gemini-1.5-pro`) linh hoạt từ Database.
+  - Quản lý đa khóa API Key và đa model linh hoạt từ Database.
   - Theo dõi hạn mức RPM/TPM theo thời gian thực qua cơ chế **Redis Sliding Window**.
   - Tự động xoay sang slot kế tiếp khi gặp lỗi HTTP 429 (Rate Limit) hoặc máy chủ Google quá tải (HTTP 5xx).
 - **Tự động chấm thi tự luận bằng AI (AI Essay Grading):**
@@ -72,7 +72,8 @@
   - *Question-Centric:* Chấm tập trung theo từng câu hỏi cho toàn bộ học sinh để đảm bảo tính công bằng và tốc độ chấm nhanh.
 - **Xuất báo cáo Excel (.xlsx):** Xuất bảng điểm tổng quan phòng thi và chi tiết từng bài làm học sinh bằng Apache POI.
 - **Giám sát tác vụ AI ngầm (`/teacher/ai-tasks`):** Lưu vết snapshot tiến trình 48 giờ trên Redis, cập nhật phần trăm và bước thực thi thời gian thực.
-- **Centralized Audit Logging (`system_logs`):** Ghi vết kiểm toán tự động qua `@AuditLog` AOP (IP, User Agent, Execution Time, Payload, Stacktrace).
+- **Centralized Audit Logging (`system_logs`) & Dynamic Configs (`system_configs`):** Ghi vết kiểm toán tự động qua `@AuditLog` AOP (IP, User Agent, Execution Time, Payload, Stacktrace) và cấu hình động runtime đồng bộ DB + Redis (`AdminSystemConfigController`).
+- **Admin Proctoring Media Governance (`/api/admin/proctoring-media`):** Quản trị, thống kê và dọn dẹp ảnh bằng chứng viễn trắc trên Cloudinary qua RabbitMQ Batch.
 - **Admin System Health & Metrics:** Giám sát trạng thái kết nối PostgreSQL, Redis, CPU, RAM, Disk, JVM Uptime qua OSHI & Spring Actuator.
 
 ---
@@ -81,16 +82,16 @@
 
 | Thành phần | Công nghệ / Thư viện | Vai trò |
 |:---|:---|:---|
-| **Core Framework** | Spring Boot 3.4.3 (Java 21 LTS) | Khung ứng dụng REST API & Micro-services |
-| **Persistence** | Spring Data JPA / Hibernate 6.x | Tương tác cơ sở dữ liệu quan hệ, Optimistic Locking |
-| **Database** | PostgreSQL 15+ & **Flyway** | Cơ sở dữ liệu chính, hỗ trợ Full-Text Search FTS và migration chuẩn hóa (`V1`, `V2`) |
-| **In-Memory Cache** | Redis 7.x (Spring Data Redis) | Session cache (0–1 DB query khi auto-save), Timer, Distributed Lock, Token metrics, AI Task Snapshot |
-| **Messaging** | RabbitMQ / Spring AMQP | Hàng đợi nộp bài, sao chép ảnh nhân bản đề và media queue cô lập (`prefetch=1, concurrency=1`) |
-| **AI Integration** | Google Gemini API (1.5 Flash, 2.0 Flash) | Phân tích bài giảng, tạo câu hỏi đề thi và chấm điểm tự luận |
-| **Security** | Spring Security 6.x, JJWT 0.12.6 | Xác thực Bearer JWT, phân quyền RBAC |
-| **Media Storage** | Cloudinary Java SDK 1.38.0 | **Signed Direct Upload** từ trình duyệt kèm transformation & whitelist URL |
-| **Office/PDF Parser**| Apache POI 5.3.0 (`SXSSFWorkbook`), Apache PDFBox 3.0.4 | Đọc Word/PDF (temp-file stream cache) và xuất báo cáo Excel streaming tối ưu 512MB RAM |
-| **System Diagnostics**| OSHI 6.4.13, Spring Boot Actuator | Giám sát phần cứng, RAM, Disk, Uptime |
+| **Core Framework** | Spring Boot (Java) | Khung ứng dụng REST API & Micro-services |
+| **Persistence** | Spring Data JPA / Hibernate | Tương tác cơ sở dữ liệu quan hệ, Optimistic Locking |
+| **Database** | PostgreSQL & **Flyway** | Cơ sở dữ liệu chính, hỗ trợ Full-Text Search FTS và migration chuẩn hóa (`V1`, `V2`) |
+| **In-Memory Cache** | Redis (Spring Data Redis) | Session cache (0–1 DB query khi auto-save), Timer, Distributed Lock, Token metrics, AI Task Snapshot |
+| **Messaging & Realtime** | RabbitMQ / Spring AMQP, **QuickNotify (Go WS Hub)**, STOMP (`/ws-exam`) | Hàng đợi nộp bài, nhân bản đề, media queue (`prefetch=1, concurrency=1`), Dual-WS realtime proctoring |
+| **AI Integration** | Google Gemini API (đa model cấu hình động) | Phân tích bài giảng, tạo câu hỏi đề thi và chấm điểm tự luận |
+| **Security** | Spring Security, JJWT | Xác thực Bearer JWT, phân quyền RBAC |
+| **Media Storage** | Cloudinary Java SDK | **Signed Direct Upload** từ trình duyệt kèm transformation & whitelist URL |
+| **Office/PDF Parser**| Apache POI (`SXSSFWorkbook`), Apache PDFBox | Đọc Word/PDF (temp-file stream cache) và xuất báo cáo Excel streaming tối ưu 512MB RAM |
+| **System Diagnostics**| OSHI, Spring Boot Actuator | Giám sát phần cứng, RAM, Disk, Uptime |
 
 ---
 
@@ -98,50 +99,54 @@
 
 ```text
 com.quicktest
-├── config/                         # Cấu hình Security, Redis, WebSocket, RabbitMQ, GeminiPoolProperties
+├── config/                         # Cấu hình Security, Redis, WebSocket (/ws-exam), RabbitMQ, GeminiPoolProperties, CacheConfig
 ├── core/                           # Thành phần hạ tầng dùng chung toàn hệ thống
 │   ├── common/                     # ApiResponse, PageResponse
-│   ├── exception/                  # GlobalExceptionHandler, AppException, ResourceNotFoundException
-│   ├── logging/                    # Centralized Audit Logging (@AuditLog, SystemLogService, SystemLogServiceImpl)
-│   ├── security/                   # JwtAuthenticationFilter, UserDetailsImpl, CustomAccessDeniedHandler
-│   ├── service/                    # GeminiRotationService, GeminiModelSlot, AiMetricsRedisService
-│   └── utils/                      # Tiện ích mã hóa, chuỗi, thời gian, toán học
+│   ├── config/                     # Cấu hình hệ thống động (SystemConfig, SystemConfigRepository, SystemConfigService)
+│   ├── controller/                 # SystemPingController (/api/ping)
+│   ├── exception/                  # GlobalExceptionHandler, AppException, ResourceNotFoundException...
+│   ├── logging/                    # Centralized Audit Logging (SystemLog, @AuditLog, SystemLoggingAspect, SystemLogService)
+│   ├── notify/                     # QuickNotifyDispatcherService, QuickNotifyTokenService
+│   ├── ratelimit/                  # Distributed Rate Limiting (@RateLimit, GlobalRateLimitFilter, RedisRateLimitServiceImpl)
+│   ├── security/                   # JwtAuthenticationFilter, JwtTokenProvider, TokenRevocationService, UserDetailsImpl, JwtAccessDeniedHandler, sso/
+│   ├── service/                    # GeminiRotationService, GeminiGradingService, AiModerationService, AiMetricsRedisService, CloudinaryStorageService, CloudinaryUploadConsumer, MediaBatchUploadService, MediaDeleteProducer/Consumer, UserAiTaskConcurrencyLimiter
+│   └── util/                       # GeminiTokenEstimator, NativeQueryResultUtils
 ├── modules/                        # Phân rã nghiệp vụ theo module độc lập
-│   ├── admin/                      # Quản trị hệ thống, người dùng, kỳ thi, logs và AI Pool
-│   │   ├── controller/             # AdminAiController, AdminQuestionModerationController, AdminSystemHealthController...
-│   │   ├── dto/                    # Các DTO quản trị AI, kiểm duyệt, logs, user, stats
-│   │   ├── entity/                 # AiKey, AiModel, SystemLog
-│   │   ├── repository/             # AiKeyRepository, AiModelRepository, SystemLogRepository
-│   │   └── service/                # AdminAiService, AdminQuestionModerationService, AdminSystemHealthService...
+│   ├── admin/                      # Quản trị hệ thống, người dùng, kỳ thi, logs, media, cấu hình động và AI Pool
+│   │   ├── controller/             # AdminAiController, AdminQuestionModerationController, AdminSystemHealthController, AdminSystemLogController, AdminSystemConfigController, AdminProctoringMediaController, AdminUserController, AdminExamController, AdminDashboardController
+│   │   ├── dto/                    # Các DTO quản trị AI, kiểm duyệt, logs, user, stats, media
+│   │   ├── entity/                 # AiApiKey, AiModelConfigEntity
+│   │   ├── repository/             # AiApiKeyRepository, AiModelConfigRepository
+│   │   └── service/                # AdminAiService, AdminQuestionModerationService, AdminSystemHealthService, AdminProctoringMediaService, AdminService, AiModerationProducer/Consumer/AsyncWorker
 │   ├── assessment/                 # Ngân hàng đề, câu hỏi, media và AI Document Generator
 │   │   ├── ai/                     # Phân hệ Soạn đề AI & Giám sát tác vụ ngầm
 │   │   │   ├── controller/         # AiGenerateController, TeacherAiTaskController
 │   │   │   ├── dto/                # AiGenerateQuizRequest, AiGeneratedQuestionDto, TeacherAiTaskDto...
 │   │   │   └── service/            # AiGenerateService, AiQuizGeneratorService, TeacherAiTaskService, DocumentParserService, AiQuizGeneratorAsyncWorker
-│   │   ├── controller/             # ExamController, QuestionController, TeacherMediaController, QuestionGradingController
-│   │   ├── dto/                    # ExamCreateRequest, QuestionRequest, AnswerOptionDto...
+│   │   ├── controller/             # ExamController, PublicExamController, QuestionController, TeacherMediaController, QuestionGradingController
+│   │   ├── dto/                    # ExamCreateRequest, QuestionCreateRequest, AnswerOptionDto...
 │   │   ├── entity/                 # Exam, ExamStatus, Question, QuestionType, AnswerOption
 │   │   ├── repository/             # ExamRepository, QuestionRepository, AnswerOptionRepository
-│   │   └── service/                # ExamService, QuestionService, QuestionGradingService, CloudinaryStorageService
+│   │   └── service/                # ExamService, QuestionService, ExamCloneConsumer
 │   ├── iam/                        # Xác thực & Quản lý danh tính
 │   │   ├── controller/             # AuthController
-│   │   ├── dto/                    # LoginRequest, RegisterRequest, AuthResponse
+│   │   ├── dto/                    # LoginRequest, RegisterRequest, AuthResponse...
 │   │   ├── entity/                 # User, Role, AuthProvider
 │   │   ├── repository/             # UserRepository
-│   │   └── service/                # AuthService
+│   │   └── service/                # AuthService, SsoUserProvisioningService
 │   ├── proctoring/                 # Viễn trắc giám sát & phát hiện gian lận
-│   │   ├── controller/             # CandidateProctoringController, TeacherProctoringController
-│   │   ├── dto/                    # ViolationTelemetryDto, CandidateHeartbeatDto
+│   │   ├── controller/             # CandidateProctoringController, TeacherProctoringController, ViolationIngestionController, ProctoringWebSocketController
+│   │   ├── dto/                    # ViolationReportMessage, HeartbeatMessage, ViolationAlertMessage...
 │   │   ├── entity/                 # ViolationLog, ViolationType
 │   │   ├── repository/             # ViolationLogRepository
-│   │   ├── service/                # ProctoringService
-│   │   └── websocket/              # ProctoringWebSocketHandler
-│   └── session/                    # Phiên làm bài thi, nộp bài & chấm thi
-│       ├── controller/             # ExamSessionController, StudentAttemptController, TeacherGradingController
-│       ├── dto/                    # StartSessionRequest, SaveAnswerDto, SubmitGradesRequest
+│   │   └── service/                # ProctoringService, RedisProctoringService, ProctoringQueryService
+│   └── session/                    # Phiên làm bài thi, nộp bài, chấm thi & dashboard
+│       ├── controller/             # ExamSessionController, StudentAttemptController, StudentDashboardController, TeacherDashboardController, TeacherGradingController
+│       ├── dto/                    # StartExamRequest, SaveAnswerRequest, SubmitExamRequest, GradeEssaySubmissionRequest...
 │       ├── entity/                 # ExamAttempt, AttemptStatus, CandidateAnswer, GradingStatus
 │       ├── repository/             # ExamAttemptRepository, CandidateAnswerRepository
-│       └── service/                # ExamSessionService, GradingService, QuestionGradingAsyncWorker, RedisSessionService
+│       ├── scheduler/              # ExamLifecycleScheduler
+│       └── service/                # ExamSessionService, CandidateAccessGuard, ExamPersistenceService, StudentAttemptService, TeacherDashboardService, TeacherGradingService, QuestionGradingService, QuestionGradingAsyncWorker, RedisExamSessionService, ExamSubmissionProducer/Consumer, ExamExportService
 └── QuickTestApplication.java       # Main Spring Boot Entry Point
 ```
 
@@ -149,11 +154,11 @@ com.quicktest
 
 ## 5. Yêu cầu hệ thống (Prerequisites)
 
-- **Java Development Kit (JDK):** Phiên bản **Java 21 LTS** trở lên.
-- **Apache Maven:** 3.9+ (hoặc dùng Maven Wrapper `./mvnw` đính kèm sẵn trong mã nguồn).
-- **PostgreSQL Database:** Phiên bản 15+ (tạo sẵn database tên `quick_test_db`).
-- **Redis Server:** Phiên bản 7+ (port mặc định `6379`).
-- **RabbitMQ:** Phiên bản 3.12+ (port `5672`, tùy chọn bật web management `15672`).
+- **Java Development Kit (JDK):** Khuyên dùng bản **Java LTS**.
+- **Apache Maven:** Hoặc dùng Maven Wrapper `./mvnw` đính kèm sẵn trong mã nguồn.
+- **PostgreSQL Database:** Tạo sẵn database tên `quick_test_db`.
+- **Redis Server:** Port mặc định `6379`.
+- **RabbitMQ:** Port `5672` (tùy chọn bật web management `15672`).
 - **API Keys:**
   - Google Gemini API Key (lấy miễn phí tại [Google AI Studio](https://aistudio.google.com/)).
   - Cloudinary credentials (tùy chọn để lưu trữ hình ảnh).
@@ -202,7 +207,7 @@ Mở file `src/main/resources/application.properties` và cập nhật thông ti
 .\mvnw.cmd clean package -DskipTests
 java -jar target/quick-test-0.0.1-SNAPSHOT.jar
 ```
-Server sẽ khởi động tại: `http://localhost:8080/api`
+Server sẽ khởi động tại: `http://localhost:8080` (các endpoint API sử dụng prefix `/api/...`, còn WebSocket STOMP lắng nghe tại `/ws-exam`).
 
 ---
 
@@ -229,6 +234,13 @@ Hệ thống hỗ trợ ghi đè cấu hình linh hoạt thông qua các biến 
 | `CLOUDINARY_CLOUD_NAME` | `""` | Tên Cloudinary Cloud Name |
 | `CLOUDINARY_API_KEY` | `""` | Cloudinary API Key |
 | `CLOUDINARY_API_SECRET` | `""` | Cloudinary API Secret |
+| `QUICKNOTIFY_BASE_URL` | `http://localhost:8080` | URL REST API của QuickNotify Go Hub |
+| `QUICKNOTIFY_WS_URL` | `ws://localhost:8080/ws` | URL WebSocket của QuickNotify Go Hub |
+| `QUICKNOTIFY_API_KEY` | `""` | API Key xác thực gọi sang QuickNotify |
+| `QUICKNOTIFY_JWT_SECRET` | `""` | Secret ký JWT kết nối QuickNotify |
+| `SSO_QUICKBITE_ENABLED` | `false` | Bật/tắt OAuth2/OIDC SSO QuickBite |
+| `APP_ADMIN_SEED_ENABLED` | `false` | Bật/tắt tự động khởi tạo tài khoản Admin mặc định |
+| `APP_ADMIN_PASSWORD` | `""` | Mật khẩu khởi tạo cho tài khoản Admin (khi `APP_ADMIN_SEED_ENABLED=true`) |
 
 ---
 
@@ -258,7 +270,7 @@ Toàn bộ API của QuickTest được đóng gói sẵn trong thư mục `../b
 
 ### 🩺 3. Kiểm tra sức khỏe hệ thống (Health Check)
 ```http
-GET http://localhost:8080/api/actuator/health
+GET http://localhost:8080/actuator/health
 GET http://localhost:8080/api/admin/system/health
 ```
 
@@ -279,7 +291,7 @@ Chế độ tự động tạo tài khoản Admin khi khởi động (`app.admin
 ## 📄 Bản quyền & Giấy phép (License)
 
 Dự án này được phân phối dưới giấy phép **Proprietary & Confidential — All Rights Reserved**.  
-Toàn bộ mã nguồn và tài sản trí tuệ thuộc quyền sở hữu của **Ayana0409 / QuickTest**.
+Toàn bộ mã nguồn và tài sản trí tuệ thuộc quyền sở hữu của **QuickTest**.
 
 ---
 

@@ -3,19 +3,20 @@
 Tài liệu này mô tả chi tiết các luồng nghiệp vụ dựa CHÍNH XÁC trên các REST API Endpoints, Controllers và logic xử lý hiện tại trong mã nguồn Backend (Spring Boot).
 
 ## 1. Luồng Xác Thực và Phân Quyền (Auth Flow)
-Ánh xạ theo `AuthController.java` và `AuthService.java`.
+Ánh xạ theo `AuthController.java`, `AuthServiceImpl.java` và `TokenRevocationService.java` (hỗ trợ cả Local JWT và QuickBite SSO).
 
 ```mermaid
 sequenceDiagram
-    participant C as Client (React)
+    participant C as Client (Next.js)
     participant A as AuthController
     participant S as AuthService
+    participant R as Redis (Token Revocation)
     participant DB as PostgreSQL
     
     C->>A: POST /api/auth/login (LoginRequest)
     A->>S: login(request)
-    S->>DB: findByUsername()
-    S->>S: Xác minh Mật khẩu & Tạo JWT Token
+    S->>DB: findByUsernameOrEmail()
+    S->>S: Xác minh Mật khẩu & Tạo JWT (kèm jti, tokenVersion)
     S->>DB: recordLogin() (Cập nhật lastLoginAt)
     S-->>A: AuthResponse (accessToken, refreshToken)
     A-->>C: 200 OK + AuthResponse
@@ -25,6 +26,13 @@ sequenceDiagram
     A->>S: getCurrentUser()
     S-->>A: UserSummaryDto
     A-->>C: 200 OK + UserSummaryDto
+
+    Note over C,R: Đăng xuất & Thu hồi Token
+    C->>A: POST /api/auth/logout (Bearer Access Token + optional refreshToken)
+    A->>S: logout(accessToken, refreshToken)
+    S->>R: Blacklist Access Token theo jti & Thu hồi Refresh Token family
+    S-->>A: 200 OK
+    A-->>C: 200 OK ("Logged out successfully")
 ```
 
 ---
@@ -77,43 +85,54 @@ sequenceDiagram
 ---
 
 ## 3. Luồng Làm Bài Thi & Giám Sát (Session & Proctoring Flow)
-Ánh xạ theo `ExamSessionController.java`, `CandidateProctoringController.java` và `ProctoringWebSocketController.java`.
+Ánh xạ theo `ExamSessionController.java`, `ViolationIngestionController.java`, `RedisProctoringService.java`, `QuickNotifyDispatcherService.java`, `ExamSubmissionConsumer.java` và `ProctoringWebSocketController.java` (STOMP `/ws-exam` Fallback).
 
 ```mermaid
 sequenceDiagram
     participant S as Student / Guest
     participant C as ExamSessionController
-    participant W as WebSocket / ProctoringController
-    participant R as Redis (Session Cache)
+    participant V as ViolationIngestionController
+    participant CL as Cloudinary
+    participant QN as QuickNotify (Go Hub) / STOMP
+    participant R as Redis (Session & Proctoring Buffer)
+    participant MQ as RabbitMQ Worker
     participant DB as PostgreSQL
     
     S->>C: POST /api/session/start (StartExamRequest)
     C->>DB: Tạo ExamAttempt (Status: IN_PROGRESS, tính toán expireAt)
-    C-->>S: 200 OK (ExamPaperResponse - Đã che đáp án đúng)
+    C->>R: Ghi Session Lock (X-Exam-Session-Token) & AttemptMetadata
+    C-->>S: 200 OK (ExamPaperResponse + sessionToken + realtimeToken)
+    Note over S,QN: Kết nối Primary QuickNotify WS (Fallback tự động sang STOMP /ws-exam)
     
     loop Trong quá trình làm bài
-        S->>C: PUT /api/session/{attemptId}/save (SaveAnswerRequest)
-        C->>R: Lưu nháp vào Redis Hash (Tránh nghẽn DB)
+        S->>C: PUT /api/session/{attemptId}/save (Kèm X-Exam-Session-Token)
+        C->>R: Lưu nháp vào Redis Hash (0-1 DB query)
         C-->>S: 200 OK
         
         alt Định kỳ giữ phiên (Heartbeat)
-            S->>W: STOMP /app/proctoring/heartbeat (hoặc POST /api/session/proctoring/heartbeat)
-            W->>R: Cập nhật active timestamp của thí sinh
-        else Bị mất focus / Chuyển Tab (Nếu isProctoringEnabled = true)
-            S->>W: STOMP /app/proctoring/violation (hoặc POST /api/session/proctoring/violations)
-            Note right of S: Payload: ViolationReportMessage
-            W->>DB: Lưu ViolationLog & Tăng violationCount
-            W-->>S: Trả về ViolationAlertMessage (Cảnh báo vi phạm)
-            W-)R: Broadcast cảnh báo tới Giám thị qua /topic/exam/{examId}/proctoring
+            S->>V: POST /api/session/proctoring/heartbeat (hoặc STOMP /app/proctoring/heartbeat)
+            V->>R: Cập nhật active timestamp của thí sinh
+        else Phát hiện vi phạm / Webcam AI (Nếu isProctoringEnabled = true)
+            opt Có ảnh bằng chứng vi phạm
+                S->>V: GET /api/session/{attemptId}/proctoring/upload-signature
+                V-->>S: 200 OK (Signed Cloudinary Signature)
+                S->>CL: Direct Upload ảnh bằng chứng lên Cloudinary
+            end
+            S->>V: POST /api/session/{attemptId}/proctoring/violation (Kèm X-Exam-Session-Token)
+            V->>R: INCR violation_count & RPUSH violation_logs (0 DB writes)
+            V-)QN: @Async QuickNotifyDispatcherService đẩy cảnh báo tới Thí sinh & Giám thị
+            V-->>S: 200 OK (ViolationAlertMessage <5ms)
         end
     end
     
     S->>C: POST /api/session/{attemptId}/submit (SubmitExamRequest)
-    C->>R: Push vào Queue xử lý chấm điểm (Async)
+    C->>MQ: Đẩy job nộp bài vào RabbitMQ Queue
     C-->>S: 202 Accepted (SubmitAcceptedResponse)
+    MQ->>R: Đọc đáp án nháp & LRANGE violation_logs từ Redis
+    MQ->>DB: Chấm điểm & Batch INSERT candidate_answers + violation_logs vào PostgreSQL
     
     S->>C: GET /api/session/{attemptId}/result (Polling kết quả)
-    C->>DB: Lấy kết quả chấm
+    C->>R: Đọc cache kết quả (Fallback PostgreSQL)
     C-->>S: 200 OK (SubmitResultResponse)
 ```
 

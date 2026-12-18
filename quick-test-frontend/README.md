@@ -1,7 +1,7 @@
 # QuickTest Frontend Client ⚡
 
 > **Modern, High-Performance Online Examination & AI Proctoring Web Application**  
-> Built with **Next.js 16 (App Router)**, **TypeScript**, **Tailwind CSS v4**, **Zustand**, **Axios**, and **STOMP WebSocket**.
+> Built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, **Zustand**, **Axios**, and **STOMP WebSocket**.
 
 ---
 
@@ -21,7 +21,7 @@
 
 **QuickTest Frontend Client** là giao diện người dùng chính của nền tảng thi trực tuyến QuickTest, cung cấp trải nghiệm làm bài thi hiện đại, mượt mà và trực quan cho học sinh, đồng thời trang bị đầy đủ công cụ quản trị, soạn đề và chấm thi tự động bằng AI cho giáo viên và quản trị viên.
 
-Ứng dụng được xây dựng trên nền tảng **Next.js 16 (App Router)** kết hợp **Tailwind CSS v4**, hỗ trợ Server Components kết hợp Client Components tối ưu tốc độ tải trang, quản lý trạng thái tập trung với **Zustand**, và kết nối viễn trắc thời gian thực qua **WebSocket / STOMP**.
+Ứng dụng được xây dựng trên nền tảng **Next.js (App Router)** kết hợp **Tailwind CSS**, hỗ trợ Server Components kết hợp Client Components tối ưu tốc độ tải trang, quản lý trạng thái tập trung với **Zustand**, và kết nối viễn trắc thời gian thực qua **WebSocket / STOMP**.
 
 ---
 
@@ -72,7 +72,7 @@
 - **Quản trị người dùng (`/admin/users`):** Danh sách phân trang, tìm kiếm FTS, cập nhật vai trò (Role), kích hoạt/khóa tài khoản (`toggle-status`) có cơ chế chống tự khóa.
 - **Quản trị hệ thống AI Gemini Pool (`/admin/ai`):**
   - Theo dõi Live Metrics thời gian thực: chỉ số RPM/TPM Sliding Window trên Redis của từng slot, thời gian cooldown.
-  - Quản lý danh sách API Key và Model Slots (`gemini-1.5-flash`, `gemini-2.0-flash-lite`, `gemini-1.5-pro`).
+  - Quản lý danh sách API Key và Model Slots cấu hình động từ Database.
   - Nạp lại Rotation Pool từ Database (`reload`) và hủy khẩn cấp các tác vụ chạy ngầm bị kẹt.
 - **Quản trị kiểm duyệt nội dung câu hỏi (`/admin/moderation`):**
   - Bộ lọc câu hỏi: An toàn / Bị gắn cờ vi phạm, câu hỏi có ảnh, loại câu hỏi.
@@ -87,12 +87,13 @@
 
 | Phân loại | Công nghệ / Thư viện | Mục đích sử dụng |
 |:---|:---|:---|
-| **Core Framework** | Next.js 16 (App Router) | Khung ứng dụng chính, quản lý routing, render Server & Client Components |
+| **Core Framework** | Next.js (App Router), React | Khung ứng dụng chính, quản lý routing, render Server & Client Components |
 | **Language** | TypeScript | Kiểm soát kiểu tĩnh an toàn, tự động gợi ý code |
-| **Styling** | Tailwind CSS v4, PostCSS | Thiết kế giao diện hiện đại, tối giản và responsive linh hoạt |
-| **State Management** | Zustand | Quản lý trạng thái đăng nhập, phiên thi và dữ liệu toàn cục |
+| **Styling** | Tailwind CSS, PostCSS | Thiết kế giao diện hiện đại, tối giản và responsive linh hoạt |
+| **State Management** | Zustand | Quản lý trạng thái đăng nhập, phiên thi, chấm bài và dữ liệu toàn cục |
 | **Form Handling** | React Hook Form | Xử lý form biểu mẫu hiệu năng cao, giảm re-render |
-| **Realtime Protocol**| STOMP.js, SockJS | Kết nối WebSocket nhận viễn trắc phòng thi và giám sát vi phạm |
+| **Realtime Protocol**| QuickNotify Native WebSocket + STOMP.js / SockJS (`/ws-exam`) | Dual-WS nhận viễn trắc phòng thi và giám sát vi phạm thời gian thực |
+| **AI & Charts** | MediaPipe (`@mediapipe/tasks-vision`), Recharts | Nhận diện khuôn mặt webcam AI phía client và trực quan hóa biểu đồ dashboard |
 | **HTTP Client** | Axios | Giao tiếp REST API backend, đính kèm token và xử lý lỗi tập trung |
 | **Icons & Alerts** | Lucide Icons, React Hot Toast | Bộ biểu tượng phong phú và thông báo pop-up trực quan |
 | **Cookie Storage** | js-cookie | Lưu trữ JWT token an toàn trên trình duyệt |
@@ -106,17 +107,19 @@ quick-test-frontend/
 ├── public/                         # Tài nguyên tĩnh (Logo, favicon, ảnh minh họa)
 ├── src/
 │   ├── app/                        # App Router định tuyến phân cấp
-│   │   ├── (auth)/                 # Nhóm trang xác thực (Login, Register)
+│   │   ├── (auth)/                 # Nhóm trang xác thực (login, register)
 │   │   ├── (dashboard)/            # Nhóm trang bảng điều khiển theo vai trò
-│   │   │   ├── admin/              # Admin Portal (KPI, Users, AI Pool, Moderation, Logs, Health)
-│   │   │   ├── student/            # Student Portal (Dashboard, History, Attempt Detail)
-│   │   │   └── teacher/            # Teacher Portal (Exams, Edit, Proctoring, Grading, AI Tasks)
-│   │   ├── exam/                   # Phòng thi tập trung (Guest/Student Entry, Attempt, Result)
+│   │   │   ├── admin/              # Admin Portal (KPI, users, users/[id], exams, ai, moderation, media, logs, settings, health)
+│   │   │   ├── profile/            # Hồ sơ cá nhân dùng chung
+│   │   │   ├── student/            # Student Portal (Dashboard, history, history/[attemptId])
+│   │   │   └── teacher/            # Teacher Portal (Dashboard, exams, create, edit, proctoring, grading, ai-tasks, profile)
+│   │   ├── exam/                   # Phòng thi tập trung (Guest/Student Entry, [attemptId], result)
+│   │   ├── signin-oidc/            # Callback OAuth2/OIDC SSO (QuickBite)
 │   │   ├── layout.tsx              # Root Layout bọc ToastProvider và Font
 │   │   ├── page.tsx                # Landing Page công khai & cổng nhập mã thi nhanh
-│   │   └── globals.css             # Tailwind CSS v4 directives & theme styles
+│   │   └── globals.css             # Tailwind CSS directives & theme styles
 │   ├── components/                 # Các thành phần giao diện tái sử dụng
-│   │   ├── admin/                  # Components quản trị (users, media, logs, ai, moderation)
+│   │   ├── admin/                  # Components quản trị (users, media, logs, ai, moderation, settings)
 │   │   ├── auth/                   # Form đăng nhập, đăng ký
 │   │   ├── common/                 # Button, Modal, Card, Input, Loading, Pagination
 │   │   ├── exam/                   # Phòng thi: QuestionCard, CountdownTimer, ProctoringShield, AI Modal
@@ -125,26 +128,39 @@ quick-test-frontend/
 │   │   ├── proctoring/             # Bảng giám sát học sinh, cảnh báo vi phạm
 │   │   ├── student/                # Components dashboard học sinh (KPI, biểu đồ, danh sách bài thi)
 │   │   └── teacher/                # Components giáo viên (exams, editor, ai-tasks, proctoring)
-│   ├── hooks/                      # Custom Hooks tách biệt state, polling & API logic theo trang
-│   ├── lib/                        # Thư viện tiện ích
-│   │   ├── api.ts                  # Cấu hình Axios Client & Interceptor tự động gán Token
-│   │   ├── utils.ts                # Hàm định dạng thời gian, tính điểm, ghép class (clsx/twMerge)
-│   │   └── websocket.ts            # Client STOMP/SockJS kết nối phòng thi
+│   ├── hooks/                      # Custom Hooks (useAdminAiPool, useAdminLogs, useAdminMedia, useAdminModeration, useAdminUsers, useExamRunnerSession, useProctoringMonitor, useStudentDashboard, useTeacherAiTasks, useTeacherExamEditor, useTeacherExamsList)
+│   ├── lib/                        # Thư viện tiện ích & hạ tầng client
+│   │   ├── axios.ts                # Cấu hình Axios Client & Interceptor tự động gán Token / Session Token
+│   │   ├── cookie.ts               # Quản lý cookie phiên & token
+│   │   ├── fullscreenManager.ts    # Cưỡng chế & giám sát toàn màn hình
+│   │   ├── imageCompression.ts     # Nén ảnh client-side trước khi Direct Upload lên Cloudinary
+│   │   ├── sessionFingerprint.ts   # Định danh dấu vết phiên thi
+│   │   ├── socket.ts               # Client STOMP/SockJS (/ws-exam)
+│   │   ├── webcamManager.ts        # Quản lý webcam & MediaPipe AI phát hiện khuôn mặt
+│   │   ├── utils.ts                # Hàm tiện ích dùng chung (clsx/twMerge)
+│   │   ├── formatters/             # statusFormatter.ts
+│   │   └── realtime/               # ProctoringRealtimeManager.ts (Dual-WS QuickNotify Go + STOMP Fallback)
 │   ├── services/                   # Lớp gọi API backend phân rã theo nghiệp vụ
-│   │   ├── auth.service.ts         # Đăng nhập, đăng ký, hồ sơ cá nhân
-│   │   ├── exam.service.ts         # CRUD đề thi, xuất bản, nhân bản đề
-│   │   ├── question.service.ts     # Thêm/sửa/xóa câu hỏi, import ngân hàng
-│   │   ├── session.service.ts      # Bắt đầu thi, lưu nháp Redis, nộp bài
-│   │   ├── grading.service.ts      # Chấm bài thi, chấm theo câu, trigger AI
-│   │   ├── teacher-ai.service.ts   # Tạo đề AI từ file, giám sát AI Tasks
-│   │   ├── admin-ai.service.ts     # Quản lý AI Keys, Slots, Metrics, clear jobs
-│   │   ├── moderation.service.ts   # Kiểm duyệt câu hỏi an toàn, AI scan
-│   │   └── system-log.service.ts   # Tra cứu audit logs FTS, system health
+│   │   ├── admin.service.ts
+│   │   ├── adminHealthService.ts
+│   │   ├── adminLogService.ts
+│   │   ├── adminProctoringMediaService.ts
+│   │   ├── aiGenerateService.ts
+│   │   ├── aiManagementService.ts
+│   │   ├── candidateSession.service.ts
+│   │   ├── exam.service.ts
+│   │   ├── grading.service.ts
+│   │   ├── quickBiteAuth.service.ts
+│   │   ├── student.service.ts
+│   │   ├── systemConfigService.ts
+│   │   ├── teacherAiTaskService.ts
+│   │   └── teacherProctoring.service.ts
 │   ├── stores/                     # Kho trạng thái Zustand
-│   │   ├── auth.store.ts           # Trạng thái đăng nhập, quyền hạn User
-│   │   └── exam-session.store.ts   # Trạng thái bài làm, danh sách nháp, đếm ngược
+│   │   ├── authStore.ts            # Trạng thái đăng nhập, quyền hạn User
+│   │   ├── examStore.ts            # Trạng thái bài làm, danh sách nháp, đếm ngược
+│   │   └── useGradingStore.ts      # Trạng thái chấm bài
 │   ├── types/                      # Định nghĩa kiểu dữ liệu TypeScript (DTOs & Entities)
-│   └── middleware.ts               # Next.js Edge Middleware bảo vệ route theo Role
+│   └── middleware.ts               # Next.js Edge Middleware bảo vệ route & chế độ bảo trì
 ├── .env.example                    # Tệp mẫu cấu hình biến môi trường
 ├── package.json                    # Cấu hình dự án và dependencies
 ├── tsconfig.json                   # Cấu hình TypeScript
@@ -174,10 +190,11 @@ cp .env.example .env
 # Trên Windows (PowerShell)
 Copy-Item .env.example .env
 ```
-Mở file `.env` và đảm bảo đường dẫn trỏ tới Backend API đang chạy:
+Mở file `.env` và đảm bảo đường dẫn trỏ tới Backend API & QuickNotify đang chạy (điều chỉnh port cho khớp với môi trường của bạn, mặc định `.env.example` dùng `8081` cho backend và `8080` cho QuickNotify):
 ```env
 NEXT_PUBLIC_API_BASE_URL=http://localhost:8080/api
 NEXT_PUBLIC_WS_URL=http://localhost:8080/ws-exam
+NEXT_PUBLIC_QUICKNOTIFY_WS_URL=ws://localhost:8080/ws
 ```
 
 ### Bước 4: Khởi động máy chủ phát triển (Development Mode)
@@ -199,10 +216,16 @@ npm run start
 
 ## 6. Biến môi trường (Environment Variables)
 
-| Tên biến môi trường | Giá trị mặc định | Mô tả |
+| Tên biến môi trường | Giá trị ví dụ | Mô tả |
 |:---|:---|:---|
-| `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:8080/api` | Đường dẫn gốc tới máy chủ Backend REST API |
-| `NEXT_PUBLIC_WS_URL` | `http://localhost:8080/ws-exam` | Địa chỉ kết nối SockJS / WebSocket viễn trắc |
+| `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:8080/api` | Đường dẫn gốc tới máy chủ Backend REST API (trong `.env.example` đang cấu hình mẫu `8081`) |
+| `NEXT_PUBLIC_WS_URL` | `http://localhost:8080/ws-exam` | Địa chỉ kết nối SockJS / STOMP WebSocket Fallback |
+| `NEXT_PUBLIC_QUICKNOTIFY_WS_URL` | `ws://localhost:8080/ws` | Địa chỉ kết nối QuickNotify Go WebSocket Hub (Primary) |
+| `MAINTAIN_MODE` | `false` | Bật/tắt chế độ bảo trì hệ thống |
+| `STARTUP` / `SHUTDOWN` | `07:00` / `23:00` | Khung giờ hoạt động hệ thống theo giờ Việt Nam (UTC+7); để trống nếu chạy 24/7 |
+| `NEXT_PUBLIC_QUICKBITE_IDENTITY_URL` | `""` | URL Identity Server cho QuickBite SSO |
+| `NEXT_PUBLIC_QUICKBITE_CLIENT_ID` | `""` | OAuth2 Client ID cho QuickBite SSO |
+| `NEXT_PUBLIC_QUICKBITE_SCOPE` | `openid profile email roles offline_access Identity` | Scope OIDC cho QuickBite SSO |
 
 ---
 
@@ -213,45 +236,54 @@ npm run start
 | `/` | Công khai | Trang chủ giới thiệu, cổng nhập mã thi nhanh |
 | `/login` | Công khai | Màn hình đăng nhập tài khoản |
 | `/register` | Công khai | Màn hình đăng ký tài khoản mới |
+| `/signin-oidc` | Công khai | Trang callback xử lý OAuth2/OIDC SSO (QuickBite) |
+| `/profile` | Authenticated | Quản lý hồ sơ cá nhân & đổi mật khẩu |
 | `/exam` | Công khai (Guest/User) | Điền thông tin thí sinh và bắt đầu phòng thi |
 | `/exam/[attemptId]` | Người dự thi | Màn hình phòng thi tập trung chống gian lận |
 | `/exam/[attemptId]/result` | Người dự thi | Xem kết quả thi sau khi nộp bài |
 | `/student` | `ROLE_STUDENT` | Bảng điều khiển học tập, thống kê cá nhân |
 | `/student/history` | `ROLE_STUDENT` | Lịch sử toàn bộ các bài thi đã làm |
 | `/student/history/[attemptId]`| `ROLE_STUDENT` | Xem chi tiết bài làm, đáp án và nhận xét |
+| `/teacher` | `ROLE_TEACHER` | Bảng điều khiển tổng quan giảng dạy của giáo viên |
+| `/teacher/profile` | `ROLE_TEACHER` | Hồ sơ cá nhân giáo viên |
 | `/teacher/exams` | `ROLE_TEACHER` | Danh sách quản lý các đề thi của giáo viên |
 | `/teacher/exams/create` | `ROLE_TEACHER` | Tạo cấu hình đề thi mới |
 | `/teacher/exams/[id]/edit` | `ROLE_TEACHER` | Soạn câu hỏi và tạo đề AI từ tài liệu |
 | `/teacher/exams/[id]/proctoring`| `ROLE_TEACHER` | Giám sát thí sinh phòng thi thời gian thực |
 | `/teacher/grading` | `ROLE_TEACHER` | Trung tâm chấm thi các bài nộp |
 | `/teacher/grading/exams/[examId]`| `ROLE_TEACHER` | Danh sách bài làm theo đề & kích hoạt AI chấm |
+| `/teacher/grading/attempts/[attemptId]`| `ROLE_TEACHER` | Chấm điểm chi tiết từng bài làm của thí sinh |
 | `/teacher/grading/questions/[questionId]`| `ROLE_TEACHER` | Chấm tập trung theo từng câu hỏi (Question-Centric) |
 | `/teacher/ai-tasks` | `ROLE_TEACHER` | Bảng giám sát các tác vụ AI ngầm (tạo đề & chấm thi) |
 | `/admin` | `ROLE_ADMIN` | Bảng điều khiển phân tích số liệu toàn hệ thống |
 | `/admin/users` | `ROLE_ADMIN` | Quản lý danh sách tài khoản, khóa và phân quyền |
+| `/admin/users/[id]` | `ROLE_ADMIN` | Xem và chỉnh sửa chi tiết tài khoản người dùng |
+| `/admin/exams` | `ROLE_ADMIN` | Quản lý toàn bộ đề thi trên hệ thống |
 | `/admin/ai` | `ROLE_ADMIN` | Bảng quản trị Gemini AI Pool, Live Metrics RPM/TPM |
 | `/admin/moderation` | `ROLE_ADMIN` | Kiểm duyệt câu hỏi an toàn và chạy AI quét ngầm |
+| `/admin/media` | `ROLE_ADMIN` | Quản trị & dọn dẹp ảnh bằng chứng viễn trắc trên Cloudinary |
 | `/admin/logs` | `ROLE_ADMIN` | Tra cứu FTS nhật ký kiểm toán hệ thống (Audit Logs) |
+| `/admin/settings` | `ROLE_ADMIN` | Quản trị cấu hình hệ thống động (`system_configs`) |
 | `/admin/health` | `ROLE_ADMIN` | Giám sát trạng thái sức khỏe phần cứng, DB, Redis |
 
 ---
 
-## 8. Tài khoản kiểm thử mặc định (Default Accounts)
+## 8. Tài khoản kiểm thử & Quản trị viên (Seed Accounts)
 
-Bạn có thể sử dụng các tài khoản định danh sẵn sau để đăng nhập và trải nghiệm các phân hệ giao diện:
+> Chế độ tự động tạo tài khoản Admin khi khởi động Backend (`app.admin.seed.enabled`) mặc định **tắt (`false`)**. Để khởi tạo ở môi trường phát triển, hãy đặt `APP_ADMIN_SEED_ENABLED=true` và cung cấp `APP_ADMIN_PASSWORD` (tối thiểu 8 ký tự) ở phía Backend.
 
-| Vai trò | Email đăng nhập | Mật khẩu mặc định | Quyền hạn giao diện |
+| Vai trò | Email đăng nhập | Ghi chú | Quyền hạn giao diện |
 |:---|:---|:---|:---|
-| **Quản trị viên (ADMIN)** | `admin@quicktest.com` | `Admin@123` | Toàn quyền Quản trị hệ thống, AI Pool, Logs, Users |
-| **Giáo viên (TEACHER)** | `teacher@quicktest.com` | `Teacher@123` | Quản lý đề thi, Soạn câu hỏi, AI Quiz, Chấm thi, Giám sát |
-| **Sinh viên (STUDENT)** | `student@quicktest.com` | `Student@123` | Dashboard cá nhân, Lịch sử thi, Làm bài thi |
+| **Quản trị viên (ADMIN)** | `admin@quicktest.com` | Cấu hình qua `APP_ADMIN_PASSWORD` | Toàn quyền Quản trị hệ thống, AI Pool, Logs, Users, Settings |
+| **Giáo viên (TEACHER)** | Tự đăng ký hoặc tạo bởi Admin | — | Quản lý đề thi, Soạn câu hỏi, AI Quiz, Chấm thi, Giám sát |
+| **Sinh viên (STUDENT)** | Tự đăng ký | — | Dashboard cá nhân, Lịch sử thi, Làm bài thi |
 
 ---
 
 ## 📄 Bản quyền & Giấy phép (License)
 
 Dự án này được phân phối dưới giấy phép **Proprietary & Confidential — All Rights Reserved**.  
-Toàn bộ mã nguồn và tài sản trí tuệ thuộc quyền sở hữu của **Ayana0409 / QuickTest**.
+Toàn bộ mã nguồn và tài sản trí tuệ thuộc quyền sở hữu của **QuickTest**.
 
 ---
 
