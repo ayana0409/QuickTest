@@ -105,12 +105,45 @@ public class User {
     }
 
     /**
-     * Domain method: Link existing user account with QuickBite SSO subject ID and clear local password hash.
+     * Domain method: Link existing user account with QuickBite SSO subject ID
+     * while preserving any existing local password for Dual Login support.
      */
     public void linkSso(String ssoSubjectId) {
-        this.ssoSubjectId = ssoSubjectId;
-        this.authProvider = AuthProvider.QUICK_BITE_SSO;
-        this.password = null;
+        if (ssoSubjectId == null || ssoSubjectId.isBlank()) {
+            throw new IllegalArgumentException("SSO subject ID must not be blank");
+        }
+        this.ssoSubjectId = ssoSubjectId.trim();
+        // Keep LOCAL authProvider when user already has a local password so both login methods remain available
+        if (!hasLocalPassword()) {
+            this.authProvider = AuthProvider.QUICK_BITE_SSO;
+        }
+    }
+
+    /**
+     * Domain query: Check whether this account currently has a local password configured.
+     */
+    public boolean hasLocalPassword() {
+        return this.password != null && !this.password.isBlank();
+    }
+
+    /**
+     * Domain query: Check whether this account is linked to an external SSO subject.
+     */
+    public boolean isSsoLinked() {
+        return this.ssoSubjectId != null && !this.ssoSubjectId.isBlank();
+    }
+
+    /**
+     * Domain method: Set an initial local password for an SSO-only account.
+     */
+    public void setInitialPassword(String encodedPassword) {
+        if (hasLocalPassword()) {
+            throw new IllegalStateException("User already has a local password");
+        }
+        if (encodedPassword == null || encodedPassword.isBlank()) {
+            throw new IllegalArgumentException("Encoded password must not be blank");
+        }
+        this.password = encodedPassword;
         incrementTokenVersion();
     }
 

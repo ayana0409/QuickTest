@@ -27,6 +27,8 @@ public class UserSummaryDto {
     private String fullName;
     private List<String> roles;
     private AuthProvider authProvider;
+    private boolean ssoLinked;
+    private boolean hasPassword;
     private Boolean isActive;
 
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
@@ -53,6 +55,8 @@ public class UserSummaryDto {
                 .fullName(user.getFullName())
                 .roles(roles)
                 .authProvider(user.getAuthProvider())
+                .ssoLinked(user.isSsoLinked())
+                .hasPassword(user.hasLocalPassword())
                 .isActive(user.getIsActive())
                 .createdAt(user.getCreatedAt())
                 .lastLoginAt(user.getLastLoginAt())
