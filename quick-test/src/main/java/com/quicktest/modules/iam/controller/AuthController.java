@@ -3,6 +3,7 @@ package com.quicktest.modules.iam.controller;
 import com.quicktest.core.common.ApiResponse;
 import com.quicktest.core.security.UserDetailsImpl;
 import com.quicktest.modules.iam.dto.AuthResponse;
+import com.quicktest.modules.iam.dto.GoogleTokenLoginRequest;
 import com.quicktest.modules.iam.dto.LoginRequest;
 import com.quicktest.modules.iam.dto.QuickBiteSsoLoginRequest;
 import com.quicktest.modules.iam.dto.QuickBiteSsoTokenRequest;
@@ -79,6 +80,16 @@ public class AuthController {
         AuthResponse response = authService.authenticateWithQuickBiteCode(
                 request.getCode(), request.getRedirectUri(), request.getCodeVerifier());
         return ResponseEntity.ok(ApiResponse.success(response, "QuickBite SSO code exchange successful"));
+    }
+
+    /**
+     * Authenticate using a Google ID Token or OAuth2 Access Token.
+     */
+    @PostMapping("/google")
+    public ResponseEntity<ApiResponse<AuthResponse>> authenticateWithGoogleToken(
+            @Valid @RequestBody GoogleTokenLoginRequest request) {
+        AuthResponse response = authService.authenticateWithGoogleToken(request.getToken());
+        return ResponseEntity.ok(ApiResponse.success(response, "Google authentication successful"));
     }
 
     /**

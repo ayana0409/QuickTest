@@ -17,6 +17,8 @@ import com.quicktest.modules.iam.entity.AuthProvider;
 import com.quicktest.modules.iam.entity.Role;
 import com.quicktest.modules.iam.entity.User;
 import com.quicktest.modules.iam.repository.UserRepository;
+import com.quicktest.core.security.google.GoogleTokenValidator;
+import com.quicktest.core.security.google.GoogleUserClaims;
 import com.quicktest.core.security.sso.QuickBiteTokenValidator;
 import com.quicktest.core.security.sso.QuickBiteUserClaims;
 import lombok.RequiredArgsConstructor;
@@ -50,6 +52,8 @@ public class AuthServiceImpl implements AuthService {
     private final TokenRevocationService tokenRevocationService;
     private final QuickBiteTokenValidator quickBiteTokenValidator;
     private final SsoUserProvisioningService ssoUserProvisioningService;
+    private final GoogleTokenValidator googleTokenValidator;
+    private final GoogleUserProvisioningService googleUserProvisioningService;
 
     @Override
     @Transactional
@@ -375,5 +379,23 @@ public class AuthServiceImpl implements AuthService {
         }
 
         return authenticateWithQuickBiteToken(accessToken);
+    }
+
+    @Override
+    @Transactional
+    @AuditLog(module = "AUTH", action = "GOOGLE_LOGIN", logParams = false)
+    public AuthResponse authenticateWithGoogleToken(String token) {
+        GoogleUserClaims claims = googleTokenValidator.validateGoogleToken(token);
+
+        User user = googleUserProvisioningService.resolveOrProvisionGoogleUser(claims);
+
+        if (Boolean.FALSE.equals(user.getIsActive())) {
+            throw new AppException("Your account has been deactivated. Please contact an administrator.", HttpStatus.FORBIDDEN);
+        }
+
+        user.recordLogin();
+        User savedUser = userRepository.save(user);
+
+        return issueAuthTokens(savedUser);
     }
 }

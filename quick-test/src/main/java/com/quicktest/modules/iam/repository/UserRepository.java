@@ -24,6 +24,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findBySsoSubjectId(String ssoSubjectId);
 
+    Optional<User> findByGoogleSubjectId(String googleSubjectId);
+
     @Query("SELECT u FROM User u WHERE u.username = :query OR u.email = :query")
     Optional<User> findByUsernameOrEmail(@Param("query") String query);
 

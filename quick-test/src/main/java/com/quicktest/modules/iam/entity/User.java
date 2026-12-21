@@ -17,6 +17,7 @@ import java.util.UUID;
     name = "users",
     indexes = {
         @Index(name = "idx_users_sso_sub", columnList = "ssoSubjectId"),
+        @Index(name = "idx_users_google_sub", columnList = "google_subject_id"),
         @Index(name = "idx_users_email", columnList = "email")
     }
 )
@@ -34,6 +35,10 @@ public class User {
     // Direct mapping with claim "sub" (ABP User Guid). Nullable for locally registered users
     @Column(unique = true, length = 64)
     private String ssoSubjectId;
+
+    // Direct mapping with Google OAuth2 "sub" claim. Nullable for non-Google users
+    @Column(name = "google_subject_id", unique = true, length = 128)
+    private String googleSubjectId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
@@ -105,6 +110,21 @@ public class User {
     }
 
     /**
+     * Domain factory method: Create a new user authenticated via direct Google OAuth2.
+     */
+    public static User createGoogleUser(String googleSubjectId, String username, String email, String fullName, Role role) {
+        return User.builder()
+                .googleSubjectId(googleSubjectId)
+                .username(username)
+                .email(email)
+                .fullName(fullName)
+                .role(role)
+                .authProvider(AuthProvider.GOOGLE)
+                .isActive(true)
+                .build();
+    }
+
+    /**
      * Domain method: Link existing user account with QuickBite SSO subject ID
      * while preserving any existing local password for Dual Login support.
      */
@@ -117,6 +137,27 @@ public class User {
         if (!hasLocalPassword()) {
             this.authProvider = AuthProvider.QUICK_BITE_SSO;
         }
+    }
+
+    /**
+     * Domain method: Link existing user account with Google OAuth2 subject ID
+     * while preserving any existing local password or SSO link.
+     */
+    public void linkGoogle(String googleSubjectId) {
+        if (googleSubjectId == null || googleSubjectId.isBlank()) {
+            throw new IllegalArgumentException("Google subject ID must not be blank");
+        }
+        this.googleSubjectId = googleSubjectId.trim();
+        if (!hasLocalPassword() && !isSsoLinked()) {
+            this.authProvider = AuthProvider.GOOGLE;
+        }
+    }
+
+    /**
+     * Domain query: Check whether this account is linked to a Google OAuth2 subject.
+     */
+    public boolean isGoogleLinked() {
+        return this.googleSubjectId != null && !this.googleSubjectId.isBlank();
     }
 
     /**

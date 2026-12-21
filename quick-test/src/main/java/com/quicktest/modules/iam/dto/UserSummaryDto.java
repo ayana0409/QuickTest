@@ -28,6 +28,7 @@ public class UserSummaryDto {
     private List<String> roles;
     private AuthProvider authProvider;
     private boolean ssoLinked;
+    private boolean googleLinked;
     private boolean hasPassword;
     private Boolean isActive;
 
@@ -56,6 +57,7 @@ public class UserSummaryDto {
                 .roles(roles)
                 .authProvider(user.getAuthProvider())
                 .ssoLinked(user.isSsoLinked())
+                .googleLinked(user.isGoogleLinked())
                 .hasPassword(user.hasLocalPassword())
                 .isActive(user.getIsActive())
                 .createdAt(user.getCreatedAt())

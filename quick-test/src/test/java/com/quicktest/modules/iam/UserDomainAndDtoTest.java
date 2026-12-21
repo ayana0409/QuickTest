@@ -101,6 +101,36 @@ class UserDomainAndDtoTest {
 
         assertThat(dualDto.isSsoLinked()).isTrue();
         assertThat(dualDto.isHasPassword()).isTrue();
+        assertThat(dualDto.isGoogleLinked()).isFalse();
         assertThat(UserSummaryDto.fromEntity(null)).isNull();
+    }
+
+    @Test
+    @DisplayName("createGoogleUser and linkGoogle: preserves local password and maps googleLinked flag")
+    void googleUserAndLinkGoogle_ShouldWorkWithDualLogin() {
+        User googleOnly = User.createGoogleUser("gg-1", "gg_user", "gg@example.com", "Google User", Role.STUDENT);
+        googleOnly.setId(UUID.randomUUID());
+
+        assertThat(googleOnly.isGoogleLinked()).isTrue();
+        assertThat(googleOnly.isSsoLinked()).isFalse();
+        assertThat(googleOnly.hasLocalPassword()).isFalse();
+        assertThat(googleOnly.getAuthProvider()).isEqualTo(AuthProvider.GOOGLE);
+
+        User localUser = User.createLocalUser("local_1", "local1@example.com", "encoded-pw", "Local", Role.TEACHER);
+        localUser.setId(UUID.randomUUID());
+        localUser.linkGoogle("  gg-2  ");
+
+        assertThat(localUser.isGoogleLinked()).isTrue();
+        assertThat(localUser.getGoogleSubjectId()).isEqualTo("gg-2");
+        assertThat(localUser.hasLocalPassword()).isTrue();
+        assertThat(localUser.getAuthProvider()).isEqualTo(AuthProvider.LOCAL);
+
+        UserSummaryDto googleDto = UserSummaryDto.fromEntity(googleOnly);
+        UserSummaryDto localDto = UserSummaryDto.fromEntity(localUser);
+
+        assertThat(googleDto.isGoogleLinked()).isTrue();
+        assertThat(googleDto.isHasPassword()).isFalse();
+        assertThat(localDto.isGoogleLinked()).isTrue();
+        assertThat(localDto.isHasPassword()).isTrue();
     }
 }

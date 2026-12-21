@@ -67,4 +67,9 @@ public interface AuthService {
     default AuthResponse authenticateWithQuickBiteCode(String code, String redirectUri, String codeVerifier) {
         return authenticateWithQuickBiteCode(code, redirectUri);
     }
+
+    /**
+     * Authenticate using a Google ID Token or OAuth2 Access Token.
+     */
+    AuthResponse authenticateWithGoogleToken(String token);
 }
