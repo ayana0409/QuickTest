@@ -1,7 +1,11 @@
 package com.quicktest.modules.iam;
 
 import com.quicktest.core.exception.AppException;
+import com.quicktest.core.security.JwtTokenProvider;
+import com.quicktest.core.security.TokenRevocationService;
 import com.quicktest.core.security.UserDetailsImpl;
+import com.quicktest.modules.iam.dto.AuthResponse;
+import com.quicktest.modules.iam.dto.LoginRequest;
 import com.quicktest.modules.iam.dto.UpdatePasswordRequest;
 import com.quicktest.modules.iam.dto.UpdateProfileRequest;
 import com.quicktest.modules.iam.dto.UserSummaryDto;
@@ -17,6 +21,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Optional;
@@ -38,6 +46,15 @@ class AuthServiceImplTest {
 
     @Mock
     private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private AuthenticationManager authenticationManager;
+
+    @Mock
+    private JwtTokenProvider jwtTokenProvider;
+
+    @Mock
+    private TokenRevocationService tokenRevocationService;
 
     @InjectMocks
     private AuthServiceImpl authService;
@@ -72,6 +89,7 @@ class AuthServiceImplTest {
 
         ssoUser = User.builder()
                 .id(userId)
+                .ssoSubjectId("sso-sub-123")
                 .username("sso_user")
                 .email("sso@google.com")
                 .password(null)
@@ -135,16 +153,88 @@ class AuthServiceImplTest {
     }
 
     @Test
-    @DisplayName("updatePassword: Should throw BAD_REQUEST when user is authenticated via SSO")
-    void updatePassword_ThrowsWhenSsoUser() {
-        UpdatePasswordRequest request = new UpdatePasswordRequest("currentPass123", "newPass456", "newPass456");
+    @DisplayName("updatePassword: Should initialize local password for SSO-only user without oldPassword")
+    void updatePassword_InitializesPasswordForSsoOnlyUser() {
+        UpdatePasswordRequest request = new UpdatePasswordRequest(null, "newPass456", "newPass456");
         when(userRepository.findById(userId)).thenReturn(Optional.of(ssoUser));
+        when(passwordEncoder.encode("newPass456")).thenReturn("encoded_initial_password");
+
+        authService.updatePassword(userPrincipal, request);
+
+        assertThat(ssoUser.hasLocalPassword()).isTrue();
+        assertThat(ssoUser.getPassword()).isEqualTo("encoded_initial_password");
+        assertThat(ssoUser.getTokenVersion()).isEqualTo(1);
+        verify(userRepository).save(ssoUser);
+    }
+
+    @Test
+    @DisplayName("updatePassword: Should throw BAD_REQUEST when oldPassword is blank for local user")
+    void updatePassword_ThrowsWhenOldPasswordBlankForLocalUser() {
+        UpdatePasswordRequest request = new UpdatePasswordRequest("   ", "newPass456", "newPass456");
+        when(userRepository.findById(userId)).thenReturn(Optional.of(localUser));
 
         assertThatThrownBy(() -> authService.updatePassword(userPrincipal, request))
                 .isInstanceOf(AppException.class)
-                .hasMessageContaining("Password change is not supported for SSO accounts");
+                .hasMessageContaining("Current password is required");
 
         verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updatePassword: Should allow Dual Login user to change password with valid oldPassword")
+    void updatePassword_SuccessForDualLoginUser() {
+        localUser.linkSso("sub-dual-1");
+        UpdatePasswordRequest request = new UpdatePasswordRequest("currentPass123", "newPass456", "newPass456");
+
+        when(userRepository.findById(userId)).thenReturn(Optional.of(localUser));
+        when(passwordEncoder.matches("currentPass123", "encoded_old_password")).thenReturn(true);
+        when(passwordEncoder.matches("newPass456", "encoded_old_password")).thenReturn(false);
+        when(passwordEncoder.encode("newPass456")).thenReturn("encoded_new_password");
+
+        authService.updatePassword(userPrincipal, request);
+
+        assertThat(localUser.getPassword()).isEqualTo("encoded_new_password");
+        assertThat(localUser.isSsoLinked()).isTrue();
+        verify(userRepository).save(localUser);
+    }
+
+    @Test
+    @DisplayName("login: Should throw FORBIDDEN for SSO-only user without local password")
+    void login_ThrowsForbiddenForSsoOnlyUserWithoutLocalPassword() {
+        LoginRequest request = new LoginRequest("sso_user", "anyPass123");
+        when(userRepository.findByUsernameOrEmail("sso_user")).thenReturn(Optional.of(ssoUser));
+
+        assertThatThrownBy(() -> authService.login(request))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        verifyNoInteractions(authenticationManager);
+    }
+
+    @Test
+    @DisplayName("login: Should succeed for SSO user after initializing local password")
+    void login_SuccessForSsoUserWithInitializedLocalPassword() {
+        ssoUser.setInitialPassword("encoded_initial_password");
+        LoginRequest request = new LoginRequest("sso_user", "rawPass123");
+
+        UserDetailsImpl principal = UserDetailsImpl.build(ssoUser);
+        Authentication auth = new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
+
+        when(userRepository.findByUsernameOrEmail("sso_user")).thenReturn(Optional.of(ssoUser));
+        when(authenticationManager.authenticate(any())).thenReturn(auth);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(ssoUser));
+        when(jwtTokenProvider.generateToken(any(), any(), any(), any(), anyInt())).thenReturn("jwt-access");
+        when(jwtTokenProvider.generateRefreshToken(any(), any(), any(), anyInt(), any(), any())).thenReturn("jwt-refresh");
+        when(jwtTokenProvider.getExpirationMs()).thenReturn(86400000L);
+        when(jwtTokenProvider.getRefreshExpirationMs()).thenReturn(604800000L);
+
+        AuthResponse response = authService.login(request);
+
+        assertThat(response).isNotNull();
+        assertThat(response.getAccessToken()).isEqualTo("jwt-access");
+        assertThat(response.getUserInfo().isHasPassword()).isTrue();
+        assertThat(response.getUserInfo().isSsoLinked()).isTrue();
+        verify(userRepository).save(ssoUser);
     }
 
     @Test

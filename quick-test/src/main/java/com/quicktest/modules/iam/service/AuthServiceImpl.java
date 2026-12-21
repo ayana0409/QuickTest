@@ -94,6 +94,15 @@ public class AuthServiceImpl implements AuthService {
     public AuthResponse login(LoginRequest request) {
         String usernameOrEmail = request.getUsernameOrEmail().trim();
 
+        // Fail fast with a clear message if an SSO-only account has no local password yet
+        userRepository.findByUsernameOrEmail(usernameOrEmail)
+                .filter(existing -> !existing.hasLocalPassword())
+                .ifPresent(existing -> {
+                    throw new AppException(
+                            "This account has no local password yet. Please sign in with Google or your linked account.",
+                            HttpStatus.FORBIDDEN);
+                });
+
         // 1. Authenticate user via AuthenticationManager
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(usernameOrEmail, request.getPassword()));
@@ -102,12 +111,14 @@ public class AuthServiceImpl implements AuthService {
 
         UserDetailsImpl userPrincipal = (UserDetailsImpl) authentication.getPrincipal();
 
-        // 2. Fetch aggregate root and enforce LOCAL provider policy
+        // 2. Fetch aggregate root and verify local password capability (supports Dual Login)
         User user = userRepository.findById(userPrincipal.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userPrincipal.getId()));
 
-        if (user.getAuthProvider() != AuthProvider.LOCAL) {
-            throw new AppException("Please sign in using QuickBite SSO for this account", HttpStatus.FORBIDDEN);
+        if (!user.hasLocalPassword()) {
+            throw new AppException(
+                    "This account has no local password yet. Please sign in with Google or your linked account.",
+                    HttpStatus.FORBIDDEN);
         }
 
         user.recordLogin();
@@ -251,13 +262,19 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findById(currentUser.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", currentUser.getId()));
 
-        // 2. Reject password change for third-party SSO accounts
-        if (user.getAuthProvider() != AuthProvider.LOCAL) {
-            throw new AppException("Password change is not supported for SSO accounts", HttpStatus.BAD_REQUEST);
+        // 2. Initialize local password for SSO-only accounts without requiring oldPassword
+        if (!user.hasLocalPassword()) {
+            user.setInitialPassword(passwordEncoder.encode(request.getNewPassword()));
+            userRepository.save(user);
+            log.info("User {} initialized their local password", user.getUsername());
+            return;
         }
 
-        // 3. Verify current password
-        if (user.getPassword() == null || !passwordEncoder.matches(request.getOldPassword(), user.getPassword())) {
+        // 3. Require and verify current password for accounts that already have a local password
+        if (request.getOldPassword() == null || request.getOldPassword().isBlank()) {
+            throw new AppException("Current password is required", HttpStatus.BAD_REQUEST);
+        }
+        if (!passwordEncoder.matches(request.getOldPassword(), user.getPassword())) {
             throw new AppException("Current password is incorrect", HttpStatus.BAD_REQUEST);
         }
 
