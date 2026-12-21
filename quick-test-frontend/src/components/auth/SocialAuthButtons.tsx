@@ -2,13 +2,48 @@
 
 import React, { useState } from 'react';
 import { Loader2, ShieldCheck } from 'lucide-react';
-import { redirectToQuickBiteGoogleLogin, redirectToQuickBiteLogin } from '@/services/quickBiteAuth.service';
+import { useAuthStore } from '@/stores/authStore';
+import { GoogleSignInCancelledError, signInWithGoogle } from '@/services/googleAuth.service';
+import { redirectToQuickBiteLogin } from '@/services/quickBiteAuth.service';
+import type { User } from '@/types/auth';
 
 interface SocialAuthButtonsProps {
   mode: 'login' | 'register';
   callbackUrl?: string | null;
   disabled?: boolean;
   onError?: (message: string) => void;
+}
+
+function getDestination(user: User | null | undefined, rawCallbackUrl?: string | null): string {
+  const userRoles: string[] =
+    Array.isArray(user?.roles) && user.roles.length > 0
+      ? user.roles
+      : user?.role
+        ? [user.role]
+        : [];
+
+  const normalizedRoles = userRoles.map((r) => r.replace(/^ROLE_/, '').toUpperCase());
+  const isAdmin = normalizedRoles.includes('ADMIN');
+  const isTeacher = normalizedRoles.includes('TEACHER');
+  const defaultHome = isAdmin ? '/admin' : isTeacher ? '/teacher' : '/student';
+
+  if (
+    rawCallbackUrl &&
+    rawCallbackUrl.startsWith('/') &&
+    !rawCallbackUrl.startsWith('/login') &&
+    !rawCallbackUrl.startsWith('/register') &&
+    !rawCallbackUrl.startsWith('/signin-oidc')
+  ) {
+    if (rawCallbackUrl.startsWith('/admin')) {
+      return isAdmin ? rawCallbackUrl : defaultHome;
+    }
+    if (rawCallbackUrl.startsWith('/teacher')) {
+      return isAdmin || isTeacher ? rawCallbackUrl : defaultHome;
+    }
+    return rawCallbackUrl;
+  }
+
+  return defaultHome;
 }
 
 /**
@@ -20,6 +55,7 @@ export function SocialAuthButtons({
   disabled = false,
   onError,
 }: SocialAuthButtonsProps) {
+  const { login } = useAuthStore();
   const [pendingProvider, setPendingProvider] = useState<'google' | 'linked' | null>(null);
   const isBusy = disabled || pendingProvider !== null;
 
@@ -27,10 +63,17 @@ export function SocialAuthButtons({
     if (isBusy) return;
     setPendingProvider('google');
     try {
-      await redirectToQuickBiteGoogleLogin(callbackUrl);
-    } catch {
+      const data = await signInWithGoogle();
+      login(data.accessToken, data.refreshToken, data.userInfo);
+      const destination = getDestination(data.userInfo, callbackUrl);
+      window.location.replace(destination);
+    } catch (err) {
       setPendingProvider(null);
-      onError?.('Không thể kết nối đến hệ thống đăng nhập. Vui lòng thử lại sau!');
+      if (err instanceof GoogleSignInCancelledError) {
+        return;
+      }
+      // Keep error message generic to avoid leaking account or configuration details
+      onError?.('Không thể hoàn tất đăng nhập. Vui lòng thử lại hoặc sử dụng phương thức đăng nhập khác.');
     }
   };
 
