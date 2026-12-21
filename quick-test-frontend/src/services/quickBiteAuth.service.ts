@@ -135,11 +135,18 @@ export async function authenticateQuickBiteCode(
   return response.data.data;
 }
 
+interface AuthorizeRedirectOptions {
+  callbackUrl?: string | null;
+  acrValues?: string;
+  prompt?: string;
+}
+
 /**
- * Redirect browser directly to QuickBite Identity Service authorization endpoint with PKCE & cryptographic state.
- * If user has an existing session at Identity Service, it will auto-redirect back seamlessly.
+ * Build OIDC authorization URL with PKCE S256 and cryptographic state,
+ * then redirect browser to QuickBite Identity Service.
  */
-export async function redirectToQuickBiteLogin(callbackUrl?: string | null): Promise<void> {
+async function redirectToQuickBiteAuthorize(options: AuthorizeRedirectOptions = {}): Promise<void> {
+  const { callbackUrl, acrValues, prompt } = options;
   const identityUrl = getQuickBiteIdentityUrl().replace(/\/+$/, '');
   const clientId = getQuickBiteClientId();
   const scope = getQuickBiteScope();
@@ -154,26 +161,57 @@ export async function redirectToQuickBiteLogin(callbackUrl?: string | null): Pro
   const state = generateCryptoRandomString(24);
   sessionStorage.setItem('quickbite_sso_state', state);
 
-  let pkceParams = '';
+  const params = new URLSearchParams({
+    client_id: clientId,
+    response_type: 'code',
+    scope,
+    redirect_uri: redirectUri,
+    response_mode: 'query',
+    state,
+  });
+
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     const codeVerifier = generateCryptoRandomString(32);
     const codeChallenge = await generatePkceChallenge(codeVerifier);
     sessionStorage.setItem('quickbite_sso_code_verifier', codeVerifier);
-    pkceParams = `&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256`;
+    params.set('code_challenge', codeChallenge);
+    params.set('code_challenge_method', 'S256');
   } else {
     sessionStorage.removeItem('quickbite_sso_code_verifier');
   }
 
-  const authUrl = `${identityUrl}/connect/authorize?client_id=${encodeURIComponent(
-    clientId
-  )}&response_type=code&scope=${encodeURIComponent(
-    scope
-  )}&redirect_uri=${encodeURIComponent(
-    redirectUri
-  )}&response_mode=query&state=${encodeURIComponent(state)}${pkceParams}`;
+  if (acrValues && acrValues.trim()) {
+    params.set('acr_values', acrValues.trim());
+  }
+  if (prompt && prompt.trim()) {
+    params.set('prompt', prompt.trim());
+  }
+
+  const authUrl = `${identityUrl}/connect/authorize?${params.toString()}`;
 
   // Redirect directly to external QuickBite Identity Service
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.href = authUrl;
+}
+
+/**
+ * Redirect browser directly to QuickBite Identity Service authorization endpoint with PKCE & cryptographic state.
+ * If user has an existing session at Identity Service, it will auto-redirect back seamlessly.
+ */
+export async function redirectToQuickBiteLogin(callbackUrl?: string | null): Promise<void> {
+  return redirectToQuickBiteAuthorize({ callbackUrl });
+}
+
+/**
+ * Redirect browser straight to Google External Login via QuickBite Identity Service,
+ * enforcing account selection for shared exam computers.
+ */
+export async function redirectToQuickBiteGoogleLogin(callbackUrl?: string | null): Promise<void> {
+  const googleAcr = process.env.NEXT_PUBLIC_QUICKBITE_GOOGLE_ACR?.trim() || 'idp:Google';
+  return redirectToQuickBiteAuthorize({
+    callbackUrl,
+    acrValues: googleAcr,
+    prompt: 'select_account',
+  });
 }
 

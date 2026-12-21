@@ -3,9 +3,10 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { UserPlus, User, Mail, Lock, ShieldCheck } from 'lucide-react';
+import { UserPlus, User, Mail, Lock, ShieldCheck, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/common/Button';
 import { Input } from '@/components/common/Input';
+import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
 import { apiClient } from '@/lib/axios';
 import type { ApiResponse } from '@/types/auth';
 
@@ -30,6 +31,7 @@ export default function RegisterPage() {
   });
 
   const [errors, setErrors] = useState<RegisterFormErrors>({});
+  const [generalError, setGeneralError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   // Custom validation logic without using browser default validation
@@ -273,6 +275,30 @@ export default function RegisterPage() {
               Đăng ký tài khoản
             </Button>
           </form>
+
+          <div className="relative my-5">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-zinc-200 dark:border-zinc-800" />
+            </div>
+            <div className="relative flex justify-center text-xs uppercase">
+              <span className="bg-white dark:bg-zinc-900 px-3 text-zinc-400 font-medium">
+                Hoặc tiếp tục nhanh với
+              </span>
+            </div>
+          </div>
+
+          <SocialAuthButtons
+            mode="register"
+            disabled={isLoading}
+            onError={(msg) => setGeneralError(msg)}
+          />
+
+          {generalError && (
+            <p className="mt-2.5 text-xs text-red-600 dark:text-red-400 flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-top-1 duration-150">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{generalError}</span>
+            </p>
+          )}
 
           <div className="mt-6 pt-6 border-t border-zinc-100 dark:border-zinc-800 text-center text-xs text-zinc-500">
             Đã có tài khoản?{' '}
