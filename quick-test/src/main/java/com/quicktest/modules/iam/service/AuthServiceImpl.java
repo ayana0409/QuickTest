@@ -17,6 +17,8 @@ import com.quicktest.modules.iam.entity.AuthProvider;
 import com.quicktest.modules.iam.entity.Role;
 import com.quicktest.modules.iam.entity.User;
 import com.quicktest.modules.iam.repository.UserRepository;
+import com.quicktest.core.security.google.GoogleTokenValidator;
+import com.quicktest.core.security.google.GoogleUserClaims;
 import com.quicktest.core.security.sso.QuickBiteTokenValidator;
 import com.quicktest.core.security.sso.QuickBiteUserClaims;
 import lombok.RequiredArgsConstructor;
@@ -50,6 +52,8 @@ public class AuthServiceImpl implements AuthService {
     private final TokenRevocationService tokenRevocationService;
     private final QuickBiteTokenValidator quickBiteTokenValidator;
     private final SsoUserProvisioningService ssoUserProvisioningService;
+    private final GoogleTokenValidator googleTokenValidator;
+    private final GoogleUserProvisioningService googleUserProvisioningService;
 
     @Override
     @Transactional
@@ -94,6 +98,13 @@ public class AuthServiceImpl implements AuthService {
     public AuthResponse login(LoginRequest request) {
         String usernameOrEmail = request.getUsernameOrEmail().trim();
 
+        // Reject accounts without a local password using a generic 401 response to prevent account enumeration
+        userRepository.findByUsernameOrEmail(usernameOrEmail)
+                .filter(existing -> !existing.hasLocalPassword())
+                .ifPresent(existing -> {
+                    throw new AppException("Invalid username or password", HttpStatus.UNAUTHORIZED);
+                });
+
         // 1. Authenticate user via AuthenticationManager
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(usernameOrEmail, request.getPassword()));
@@ -102,12 +113,12 @@ public class AuthServiceImpl implements AuthService {
 
         UserDetailsImpl userPrincipal = (UserDetailsImpl) authentication.getPrincipal();
 
-        // 2. Fetch aggregate root and enforce LOCAL provider policy
+        // 2. Fetch aggregate root and verify local password capability (supports Dual Login)
         User user = userRepository.findById(userPrincipal.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userPrincipal.getId()));
 
-        if (user.getAuthProvider() != AuthProvider.LOCAL) {
-            throw new AppException("Please sign in using QuickBite SSO for this account", HttpStatus.FORBIDDEN);
+        if (!user.hasLocalPassword()) {
+            throw new AppException("Invalid username or password", HttpStatus.UNAUTHORIZED);
         }
 
         user.recordLogin();
@@ -238,7 +249,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     @AuditLog(module = "AUTH", action = "UPDATE_PASSWORD", logParams = false)
-    public void updatePassword(UserDetailsImpl currentUser, UpdatePasswordRequest request) {
+    public AuthResponse updatePassword(UserDetailsImpl currentUser, UpdatePasswordRequest request) {
         if (currentUser == null) {
             throw new AppException("User is not authenticated", HttpStatus.UNAUTHORIZED);
         }
@@ -251,13 +262,19 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findById(currentUser.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", currentUser.getId()));
 
-        // 2. Reject password change for third-party SSO accounts
-        if (user.getAuthProvider() != AuthProvider.LOCAL) {
-            throw new AppException("Password change is not supported for SSO accounts", HttpStatus.BAD_REQUEST);
+        // 2. Initialize local password for SSO-only accounts without requiring oldPassword
+        if (!user.hasLocalPassword()) {
+            user.setInitialPassword(passwordEncoder.encode(request.getNewPassword()));
+            User savedUser = userRepository.save(user);
+            log.info("User {} initialized their local password", user.getUsername());
+            return issueAuthTokens(savedUser);
         }
 
-        // 3. Verify current password
-        if (user.getPassword() == null || !passwordEncoder.matches(request.getOldPassword(), user.getPassword())) {
+        // 3. Require and verify current password for accounts that already have a local password
+        if (request.getOldPassword() == null || request.getOldPassword().isBlank()) {
+            throw new AppException("Current password is required", HttpStatus.BAD_REQUEST);
+        }
+        if (!passwordEncoder.matches(request.getOldPassword(), user.getPassword())) {
             throw new AppException("Current password is incorrect", HttpStatus.BAD_REQUEST);
         }
 
@@ -266,10 +283,11 @@ public class AuthServiceImpl implements AuthService {
             throw new AppException("New password cannot be the same as current password", HttpStatus.BAD_REQUEST);
         }
 
-        // 5. Hash and update new password
+        // 5. Hash and update new password, then issue fresh tokens for the current session
         user.updatePassword(passwordEncoder.encode(request.getNewPassword()));
-        userRepository.save(user);
+        User savedUser = userRepository.save(user);
         log.info("User {} successfully updated their password", user.getUsername());
+        return issueAuthTokens(savedUser);
     }
 
     @Override
@@ -358,5 +376,23 @@ public class AuthServiceImpl implements AuthService {
         }
 
         return authenticateWithQuickBiteToken(accessToken);
+    }
+
+    @Override
+    @Transactional
+    @AuditLog(module = "AUTH", action = "GOOGLE_LOGIN", logParams = false)
+    public AuthResponse authenticateWithGoogleToken(String token) {
+        GoogleUserClaims claims = googleTokenValidator.validateGoogleToken(token);
+
+        User user = googleUserProvisioningService.resolveOrProvisionGoogleUser(claims);
+
+        if (Boolean.FALSE.equals(user.getIsActive())) {
+            throw new AppException("Your account has been deactivated. Please contact an administrator.", HttpStatus.FORBIDDEN);
+        }
+
+        user.recordLogin();
+        User savedUser = userRepository.save(user);
+
+        return issueAuthTokens(savedUser);
     }
 }

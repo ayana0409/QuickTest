@@ -2,6 +2,7 @@ package com.quicktest.modules.iam;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.quicktest.core.security.JwtTokenProvider;
+import com.quicktest.core.security.google.GoogleTokenValidator;
 import com.quicktest.core.security.sso.QuickBiteTokenValidator;
 import com.quicktest.core.security.sso.QuickBiteUserClaims;
 import com.quicktest.modules.iam.controller.AuthController;
@@ -12,6 +13,7 @@ import com.quicktest.modules.iam.entity.Role;
 import com.quicktest.modules.iam.entity.User;
 import com.quicktest.modules.iam.repository.UserRepository;
 import com.quicktest.modules.iam.service.AuthServiceImpl;
+import com.quicktest.modules.iam.service.GoogleUserProvisioningService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -55,6 +57,9 @@ class QuickBiteSsoTest {
         @Mock
         private QuickBiteTokenValidator quickBiteTokenValidator;
 
+        @Mock
+        private GoogleTokenValidator googleTokenValidator;
+
         private AuthServiceImpl authService;
         private MockMvc mockMvc;
         private ObjectMapper objectMapper;
@@ -69,7 +74,9 @@ class QuickBiteSsoTest {
                                 jwtTokenProvider,
                                 tokenRevocationService,
                                 quickBiteTokenValidator,
-                                new com.quicktest.modules.iam.service.SsoUserProvisioningService(userRepository));
+                                new com.quicktest.modules.iam.service.SsoUserProvisioningService(userRepository),
+                                googleTokenValidator,
+                                new GoogleUserProvisioningService(userRepository));
 
                 AuthController authController = new AuthController(authService);
                 mockMvc = MockMvcBuilders.standaloneSetup(authController).build();

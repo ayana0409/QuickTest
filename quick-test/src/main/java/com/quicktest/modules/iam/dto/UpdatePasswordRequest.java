@@ -8,7 +8,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * Request DTO for changing user password.
+ * Request DTO for changing or initializing user password.
  */
 @Data
 @Builder
@@ -16,7 +16,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class UpdatePasswordRequest {
 
-    @NotBlank(message = "Current password is required")
+    // Required only when the account already has a local password configured
     private String oldPassword;
 
     @NotBlank(message = "New password is required")

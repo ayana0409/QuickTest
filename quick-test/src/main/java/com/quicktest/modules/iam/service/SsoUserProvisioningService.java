@@ -63,9 +63,7 @@ public class SsoUserProvisioningService {
                 throw new AppException("Automatic SSO email linking is not permitted for administrator accounts", HttpStatus.FORBIDDEN);
             }
             localUser.linkSso(sub);
-            if (claims.getFullName() != null && !claims.getFullName().isBlank()) {
-                localUser.setFullName(claims.getFullName().trim());
-            }
+            syncProfileSafely(localUser, claims);
             log.info("Linked verified local user {} (email: {}) with QuickBite SSO subjectId: {}",
                     localUser.getUsername(), localUser.getEmail(), sub);
             return userRepository.save(localUser);
@@ -94,7 +92,10 @@ public class SsoUserProvisioningService {
     }
 
     private void syncProfileSafely(User user, QuickBiteUserClaims claims) {
-        if (claims.getFullName() != null && !claims.getFullName().isBlank()) {
+        // Preserve custom display names edited by the user on QuickTest
+        if (shouldSyncFullName(user)
+                && claims.getFullName() != null
+                && !claims.getFullName().isBlank()) {
             user.setFullName(claims.getFullName().trim());
         }
         if (claims.isEmailVerified()
@@ -106,12 +107,18 @@ public class SsoUserProvisioningService {
                 user.setEmail(normalizedEmail);
             }
         }
-        // Do not auto-escalate existing user to ADMIN or demote existing ADMIN
-        if (claims.getMappedRole() != null
-                && user.getRole() != Role.ADMIN
-                && claims.getMappedRole() != Role.ADMIN) {
-            user.setRole(claims.getMappedRole());
+        // Never demote an existing TEACHER or touch ADMIN roles during SSO sync
+        if (user.getRole() == Role.STUDENT && claims.getMappedRole() == Role.TEACHER) {
+            user.setRole(Role.TEACHER);
         }
+    }
+
+    private boolean shouldSyncFullName(User user) {
+        if (user.getFullName() == null || user.getFullName().isBlank()) {
+            return true;
+        }
+        return user.getUsername() != null
+                && user.getFullName().trim().equalsIgnoreCase(user.getUsername().trim());
     }
 
     private String resolveUniqueUsername(QuickBiteUserClaims claims, String sub) {

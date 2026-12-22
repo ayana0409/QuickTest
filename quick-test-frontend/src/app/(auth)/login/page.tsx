@@ -3,52 +3,21 @@
 import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { LogIn, Lock, User as UserIcon, Loader2, KeyRound, AlertCircle, ShieldCheck } from 'lucide-react';
+import { LogIn, Lock, User as UserIcon, Loader2, KeyRound, AlertCircle } from 'lucide-react';
 import { Input } from '@/components/common/Input';
 import { Button } from '@/components/common/Button';
-import { authenticateQuickBiteToken, redirectToQuickBiteLogin } from '@/services/quickBiteAuth.service';
+import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
+import { authenticateQuickBiteToken } from '@/services/quickBiteAuth.service';
 import { useAuthStore } from '@/stores/authStore';
+import { resolveAuthDestination } from '@/lib/redirect';
 import { apiClient } from '@/lib/axios';
 import type { AxiosError } from 'axios';
-import type { ApiResponse, LoginResponse, User } from '@/types/auth';
+import type { ApiResponse, LoginResponse } from '@/types/auth';
 
 interface FormErrors {
   usernameOrEmail?: string;
   password?: string;
   general?: string;
-}
-
-function getDestination(user: User | null | undefined, rawCallbackUrl: string | null): string {
-  const userRoles: string[] =
-    Array.isArray(user?.roles) && user.roles.length > 0
-      ? user.roles
-      : user?.role
-        ? [user.role]
-        : [];
-
-  const normalizedRoles = userRoles.map((r) => r.replace(/^ROLE_/, '').toUpperCase());
-  const isAdmin = normalizedRoles.includes('ADMIN');
-  const isTeacher = normalizedRoles.includes('TEACHER');
-  const defaultHome = isAdmin ? '/admin' : isTeacher ? '/teacher' : '/student';
-
-  if (
-    rawCallbackUrl &&
-    rawCallbackUrl.startsWith('/') &&
-    !rawCallbackUrl.startsWith('/login') &&
-    !rawCallbackUrl.startsWith('/register') &&
-    !rawCallbackUrl.startsWith('/signin-oidc')
-  ) {
-    // Strictly verify role boundaries before respecting callbackUrl
-    if (rawCallbackUrl.startsWith('/admin')) {
-      return isAdmin ? rawCallbackUrl : defaultHome;
-    }
-    if (rawCallbackUrl.startsWith('/teacher')) {
-      return (isAdmin || isTeacher) ? rawCallbackUrl : defaultHome;
-    }
-    return rawCallbackUrl;
-  }
-
-  return defaultHome;
 }
 
 function LoginForm() {
@@ -65,7 +34,7 @@ function LoginForm() {
   // Auto-redirect if already authenticated (prevents staying stuck on /login?callbackUrl=...)
   React.useEffect(() => {
     if (isAuthenticated && user) {
-      const destination = getDestination(user, callbackUrl);
+      const destination = resolveAuthDestination(user, callbackUrl);
       window.location.replace(destination);
     }
   }, [isAuthenticated, user, callbackUrl]);
@@ -82,13 +51,13 @@ function LoginForm() {
     authenticateQuickBiteToken(ssoTokenParam)
       .then((data) => {
         login(data.accessToken, data.refreshToken, data.userInfo);
-        const destination = getDestination(data.userInfo, callbackUrl);
+        const destination = resolveAuthDestination(data.userInfo, callbackUrl);
         window.location.replace(destination);
       })
       .catch((err) => {
         console.error('Auto SSO login failed', err);
         setErrors({
-          general: 'Đăng nhập tự động bằng tài khoản QuickBite SSO không thành công. Vui lòng thử lại!',
+          general: 'Đăng nhập không thành công. Vui lòng thử lại!',
         });
       })
       .finally(() => {
@@ -173,7 +142,7 @@ function LoginForm() {
 
         login(accessToken, refreshToken, userInfo);
 
-        const destination = getDestination(userInfo, callbackUrl);
+        const destination = resolveAuthDestination(userInfo, callbackUrl);
         // Hard navigation ensures cookies are sent in HTTP headers and clears stale Next.js RSC router cache
         window.location.replace(destination);
         return;
@@ -186,11 +155,12 @@ function LoginForm() {
         (typeof axiosError.response?.data === 'string' ? axiosError.response?.data : '');
       const lowerRawMsg = rawMessage.toLowerCase();
 
-      // Display specific field or inline error similar to registration page
+      // Keep credential & account-state errors generic to prevent account enumeration
       if (
         status === 401 ||
         lowerRawMsg.includes('invalid username') ||
         lowerRawMsg.includes('bad credentials') ||
+        lowerRawMsg.includes('no local password') ||
         lowerRawMsg.includes('không chính xác')
       ) {
         setErrors({
@@ -290,28 +260,12 @@ function LoginForm() {
         </div>
       </div>
 
-      <button
-        type="button"
-        onClick={() => {
-          try {
-            redirectToQuickBiteLogin(callbackUrl);
-          } catch {
-            setErrors({ general: 'Không thể kết nối đến hệ thống đăng nhập. Vui lòng thử lại sau!' });
-          }
-        }}
+      <SocialAuthButtons
+        mode="login"
+        callbackUrl={callbackUrl}
         disabled={isLoading}
-        className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 hover:bg-zinc-100/90 dark:bg-zinc-800/40 dark:hover:bg-zinc-800/80 text-zinc-700 dark:text-zinc-200 font-medium text-xs sm:text-sm transition-all shadow-sm hover:shadow active:scale-[0.99] disabled:opacity-50 group"
-      >
-        <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 group-hover:scale-105 transition-transform" />
-        <span>Đăng nhập bằng tài khoản liên kết</span>
-      </button>
-
-      {errors.general && (
-        <p className="mt-2 text-xs text-red-600 dark:text-red-400 flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-top-1 duration-150">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-          <span>{errors.general}</span>
-        </p>
-      )}
+        onError={(msg) => setErrors({ general: msg })}
+      />
 
       <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800">
         <Link

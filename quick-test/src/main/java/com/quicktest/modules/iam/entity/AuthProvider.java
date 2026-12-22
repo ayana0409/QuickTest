@@ -5,5 +5,6 @@ package com.quicktest.modules.iam.entity;
  */
 public enum AuthProvider {
     LOCAL,
-    QUICK_BITE_SSO
+    QUICK_BITE_SSO,
+    GOOGLE
 }

@@ -182,7 +182,7 @@ public class SecurityConfig {
                         .requestMatchers("/", "/ping", "/api/ping").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/actuator/**").hasRole("ADMIN")
-                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/sso/**").permitAll()
+                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/sso/**", "/api/auth/google/**").permitAll()
                         .requestMatchers("/api/session/**").permitAll()
                         .requestMatchers("/api/public/**").permitAll()
                         .requestMatchers("/ws-exam", "/ws-exam/**").permitAll()

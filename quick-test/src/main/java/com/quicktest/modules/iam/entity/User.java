@@ -17,6 +17,7 @@ import java.util.UUID;
     name = "users",
     indexes = {
         @Index(name = "idx_users_sso_sub", columnList = "ssoSubjectId"),
+        @Index(name = "idx_users_google_sub", columnList = "google_subject_id"),
         @Index(name = "idx_users_email", columnList = "email")
     }
 )
@@ -34,6 +35,10 @@ public class User {
     // Direct mapping with claim "sub" (ABP User Guid). Nullable for locally registered users
     @Column(unique = true, length = 64)
     private String ssoSubjectId;
+
+    // Direct mapping with Google OAuth2 "sub" claim. Nullable for non-Google users
+    @Column(name = "google_subject_id", unique = true, length = 128)
+    private String googleSubjectId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
@@ -105,12 +110,81 @@ public class User {
     }
 
     /**
-     * Domain method: Link existing user account with QuickBite SSO subject ID and clear local password hash.
+     * Domain factory method: Create a new user authenticated via direct Google OAuth2.
+     */
+    public static User createGoogleUser(String googleSubjectId, String username, String email, String fullName, Role role) {
+        return User.builder()
+                .googleSubjectId(googleSubjectId)
+                .username(username)
+                .email(email)
+                .fullName(fullName)
+                .role(role)
+                .authProvider(AuthProvider.GOOGLE)
+                .isActive(true)
+                .build();
+    }
+
+    /**
+     * Domain method: Link existing user account with QuickBite SSO subject ID
+     * while preserving any existing local password for Dual Login support.
      */
     public void linkSso(String ssoSubjectId) {
-        this.ssoSubjectId = ssoSubjectId;
-        this.authProvider = AuthProvider.QUICK_BITE_SSO;
-        this.password = null;
+        if (ssoSubjectId == null || ssoSubjectId.isBlank()) {
+            throw new IllegalArgumentException("SSO subject ID must not be blank");
+        }
+        this.ssoSubjectId = ssoSubjectId.trim();
+        // Keep LOCAL authProvider when user already has a local password so both login methods remain available
+        if (!hasLocalPassword()) {
+            this.authProvider = AuthProvider.QUICK_BITE_SSO;
+        }
+    }
+
+    /**
+     * Domain method: Link existing user account with Google OAuth2 subject ID
+     * while preserving any existing local password or SSO link.
+     */
+    public void linkGoogle(String googleSubjectId) {
+        if (googleSubjectId == null || googleSubjectId.isBlank()) {
+            throw new IllegalArgumentException("Google subject ID must not be blank");
+        }
+        this.googleSubjectId = googleSubjectId.trim();
+        if (!hasLocalPassword() && !isSsoLinked()) {
+            this.authProvider = AuthProvider.GOOGLE;
+        }
+    }
+
+    /**
+     * Domain query: Check whether this account is linked to a Google OAuth2 subject.
+     */
+    public boolean isGoogleLinked() {
+        return this.googleSubjectId != null && !this.googleSubjectId.isBlank();
+    }
+
+    /**
+     * Domain query: Check whether this account currently has a local password configured.
+     */
+    public boolean hasLocalPassword() {
+        return this.password != null && !this.password.isBlank();
+    }
+
+    /**
+     * Domain query: Check whether this account is linked to an external SSO subject.
+     */
+    public boolean isSsoLinked() {
+        return this.ssoSubjectId != null && !this.ssoSubjectId.isBlank();
+    }
+
+    /**
+     * Domain method: Set an initial local password for an SSO-only account.
+     */
+    public void setInitialPassword(String encodedPassword) {
+        if (hasLocalPassword()) {
+            throw new IllegalStateException("User already has a local password");
+        }
+        if (encodedPassword == null || encodedPassword.isBlank()) {
+            throw new IllegalArgumentException("Encoded password must not be blank");
+        }
+        this.password = encodedPassword;
         incrementTokenVersion();
     }
 
