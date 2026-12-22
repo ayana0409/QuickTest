@@ -22,7 +22,6 @@ import {
   Edit3,
   KeyRound,
   AlertCircle,
-  ShieldAlert,
   Users,
   History,
 } from 'lucide-react';
@@ -43,6 +42,9 @@ interface DetailedProfile {
   roles?: string[];
   role?: string;
   authProvider?: string;
+  ssoLinked?: boolean;
+  googleLinked?: boolean;
+  hasPassword?: boolean;
   isActive?: boolean;
   createdAt?: string;
   lastLoginAt?: string;
@@ -161,10 +163,16 @@ export default function TeacherProfilePage() {
     setIsChangePasswordOpen(true);
   };
 
-  // Submit password change
+  const isGoogleLinked = Boolean(profile?.googleLinked ?? (profile?.authProvider === 'GOOGLE'));
+  const isLinkedAccount = Boolean(profile?.ssoLinked ?? (profile?.authProvider === 'QUICK_BITE_SSO'));
+  const hasLocalPassword = Boolean(
+    profile?.hasPassword ?? (!profile?.authProvider || profile.authProvider === 'LOCAL')
+  );
+
+  // Submit password change or initial password setup
   const handleUpdatePasswordSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!oldPassword) {
+    if (hasLocalPassword && !oldPassword) {
       setPasswordError('Vui lòng nhập mật khẩu hiện tại');
       return;
     }
@@ -176,7 +184,7 @@ export default function TeacherProfilePage() {
       setPasswordError('Mật khẩu xác nhận không khớp');
       return;
     }
-    if (newPassword === oldPassword) {
+    if (hasLocalPassword && newPassword === oldPassword) {
       setPasswordError('Mật khẩu mới không được trùng với mật khẩu hiện tại');
       return;
     }
@@ -184,23 +192,45 @@ export default function TeacherProfilePage() {
     setIsUpdatingPassword(true);
     setPasswordError(null);
     try {
+      const payload = hasLocalPassword
+        ? { oldPassword, newPassword, confirmPassword }
+        : { newPassword, confirmPassword };
+
       await apiClient.put<ApiResponse<void>>(
         '/auth/password',
+        payload,
         {
-          oldPassword,
-          newPassword,
-          confirmPassword,
-        },
-        { successMessage: 'Đổi mật khẩu thành công!' }
+          showErrorToast: false,
+          successMessage: hasLocalPassword
+            ? 'Đổi mật khẩu thành công!'
+            : 'Thiết lập mật khẩu thành công!',
+        }
       );
+
+      setProfile((prev) => (prev ? { ...prev, hasPassword: true } : prev));
+      if (user) {
+        setUser({
+          ...user,
+          hasPassword: true,
+        });
+      }
+
       setIsChangePasswordOpen(false);
       setOldPassword('');
       setNewPassword('');
       setConfirmPassword('');
     } catch (err: unknown) {
       const axiosErr = err as { response?: { data?: { message?: string } } };
-      const msg = axiosErr?.response?.data?.message || 'Không thể đổi mật khẩu. Vui lòng kiểm tra lại.';
-      setPasswordError(msg);
+      const rawMsg = (axiosErr?.response?.data?.message || '').toLowerCase();
+      if (rawMsg.includes('current password is incorrect')) {
+        setPasswordError('Mật khẩu hiện tại không chính xác');
+      } else if (rawMsg.includes('same as current password')) {
+        setPasswordError('Mật khẩu mới không được trùng với mật khẩu hiện tại');
+      } else if (rawMsg.includes('do not match')) {
+        setPasswordError('Mật khẩu xác nhận không khớp');
+      } else {
+        setPasswordError('Không thể cập nhật mật khẩu. Vui lòng thử lại.');
+      }
     } finally {
       setIsUpdatingPassword(false);
     }
@@ -211,7 +241,6 @@ export default function TeacherProfilePage() {
   const displayUsername = profile?.username || user?.username || 'user';
   const rawRole = activeRole || (user?.role ? user.role.replace(/^ROLE_/, '') : 'STUDENT');
   const roleName = rawRole.toUpperCase();
-  const isLocalAuth = !profile?.authProvider || profile.authProvider === 'LOCAL';
 
   const roleMeta: Record<
     string,
@@ -356,25 +385,15 @@ export default function TeacherProfilePage() {
                 Sửa thông tin
               </Button>
 
-              {/* Change Password Button (Hidden or blocked for SSO) */}
-              {isLocalAuth ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleOpenChangePassword}
-                  leftIcon={<KeyRound className="w-4 h-4 text-amber-500" />}
-                >
-                  Đổi mật khẩu
-                </Button>
-              ) : (
-                <div
-                  className="px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/50 text-xs text-zinc-400 flex items-center gap-1.5 cursor-not-allowed"
-                  title="Tài khoản liên kết SSO không hỗ trợ đổi mật khẩu cục bộ"
-                >
-                  <ShieldAlert className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>SSO (Không đổi MK)</span>
-                </div>
-              )}
+              {/* Password Action Button */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleOpenChangePassword}
+                leftIcon={<KeyRound className="w-4 h-4 text-amber-500" />}
+              >
+                {hasLocalPassword ? 'Đổi mật khẩu' : 'Thiết lập mật khẩu'}
+              </Button>
 
               <Button
                 variant="outline"
@@ -449,22 +468,32 @@ export default function TeacherProfilePage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between py-1.5 border-b border-zinc-100 dark:border-zinc-800/60">
-              <span className="text-zinc-500">Phương thức đăng nhập:</span>
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-semibold text-[11px]">
-                  {profile?.authProvider || 'LOCAL'} {isLocalAuth ? '(Mật khẩu cục bộ)' : '(SSO Bên thứ ba)'}
-                </span>
-                {isLocalAuth && (
-                  <button
-                    type="button"
-                    onClick={handleOpenChangePassword}
-                    className="text-[11px] text-amber-600 dark:text-amber-400 hover:underline font-semibold flex items-center gap-1"
-                  >
-                    <KeyRound className="w-3 h-3" />
-                    Đổi MK
-                  </button>
+            <div className="flex items-center justify-between gap-2 py-1.5 border-b border-zinc-100 dark:border-zinc-800/60">
+              <span className="text-zinc-500 shrink-0">Phương thức đăng nhập:</span>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {isGoogleLinked && (
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60 font-semibold text-[11px]">
+                    Google
+                  </span>
                 )}
+                {isLinkedAccount && (
+                  <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 font-semibold text-[11px]">
+                    Tài khoản liên kết
+                  </span>
+                )}
+                {hasLocalPassword && (
+                  <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-semibold text-[11px]">
+                    Mật khẩu
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleOpenChangePassword}
+                  className="text-[11px] text-amber-600 dark:text-amber-400 hover:underline font-semibold flex items-center gap-1 ml-1"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  {hasLocalPassword ? 'Đổi mật khẩu' : 'Thiết lập mật khẩu'}
+                </button>
               </div>
             </div>
 
@@ -574,7 +603,7 @@ export default function TeacherProfilePage() {
                 Cơ chế bảo mật:
               </span>
               <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 font-semibold text-[11px]">
-                JWT Bearer + Token Refresh
+                Phiên đăng nhập mã hóa an toàn
               </span>
             </div>
           </div>
@@ -689,14 +718,18 @@ export default function TeacherProfilePage() {
         </form>
       </Modal>
 
-      {/* Modal 2: Đổi mật khẩu */}
+      {/* Modal 2: Đổi / Thiết lập mật khẩu */}
       <Modal
         isOpen={isChangePasswordOpen}
         onClose={() => {
           if (!isUpdatingPassword) setIsChangePasswordOpen(false);
         }}
-        title="Đổi mật khẩu"
-        description="Định kỳ thay đổi mật khẩu để nâng cao bảo mật tài khoản"
+        title={hasLocalPassword ? 'Đổi mật khẩu' : 'Thiết lập mật khẩu đăng nhập'}
+        description={
+          hasLocalPassword
+            ? 'Định kỳ thay đổi mật khẩu để nâng cao bảo mật tài khoản'
+            : 'Tạo mật khẩu riêng để có thể đăng nhập trực tiếp bằng tên đăng nhập hoặc email'
+        }
         size="md"
         footer={
           <div className="flex items-center justify-end gap-3 w-full">
@@ -714,7 +747,7 @@ export default function TeacherProfilePage() {
               isLoading={isUpdatingPassword}
               onClick={handleUpdatePasswordSubmit}
             >
-              Cập nhật mật khẩu
+              {hasLocalPassword ? 'Cập nhật mật khẩu' : 'Lưu mật khẩu'}
             </Button>
           </div>
         }
@@ -727,16 +760,18 @@ export default function TeacherProfilePage() {
             </div>
           )}
 
-          <Input
-            label="Mật khẩu hiện tại"
-            type="password"
-            showPasswordToggle
-            value={oldPassword}
-            onChange={(e) => setOldPassword(e.target.value)}
-            placeholder="Nhập mật khẩu hiện tại của bạn"
-            disabled={isUpdatingPassword}
-            autoFocus
-          />
+          {hasLocalPassword && (
+            <Input
+              label="Mật khẩu hiện tại"
+              type="password"
+              showPasswordToggle
+              value={oldPassword}
+              onChange={(e) => setOldPassword(e.target.value)}
+              placeholder="Nhập mật khẩu hiện tại của bạn"
+              disabled={isUpdatingPassword}
+              autoFocus
+            />
+          )}
 
           <Input
             label="Mật khẩu mới"
@@ -746,6 +781,7 @@ export default function TeacherProfilePage() {
             onChange={(e) => setNewPassword(e.target.value)}
             placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)"
             disabled={isUpdatingPassword}
+            autoFocus={!hasLocalPassword}
             helperText="Độ dài tối thiểu 6 ký tự"
           />
 

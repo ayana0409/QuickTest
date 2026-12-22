@@ -19,6 +19,9 @@ export interface User {
   roles: string[];
   role?: Role; // Optional backward compatibility helper
   authProvider: AuthProvider;
+  ssoLinked?: boolean;
+  googleLinked?: boolean;
+  hasPassword?: boolean;
   isActive: boolean;
   createdAt: string;
   lastLoginAt?: string | null;
