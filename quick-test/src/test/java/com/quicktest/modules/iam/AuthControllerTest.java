@@ -258,4 +258,49 @@ class AuthControllerTest {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    @DisplayName("POST /api/auth/google: Should return 200 with AuthResponse when Google token is valid")
+    void authenticateWithGoogleToken_Success() throws Exception {
+        GoogleTokenLoginRequest request = new GoogleTokenLoginRequest("valid-google-token");
+        UserSummaryDto googleUserDto = UserSummaryDto.builder()
+                .id(sampleUserDto.getId())
+                .username("google_user")
+                .email("google@example.com")
+                .fullName("Google User")
+                .roles(List.of("ROLE_STUDENT"))
+                .googleLinked(true)
+                .hasPassword(false)
+                .isActive(true)
+                .build();
+
+        AuthResponse response = AuthResponse.builder()
+                .accessToken("quicktest-google-jwt")
+                .refreshToken("quicktest-google-refresh")
+                .tokenType("Bearer")
+                .expiresIn(3600000L)
+                .userInfo(googleUserDto)
+                .build();
+
+        when(authService.authenticateWithGoogleToken("valid-google-token")).thenReturn(response);
+
+        mockMvc.perform(post("/api/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(200))
+                .andExpect(jsonPath("$.data.accessToken").value("quicktest-google-jwt"))
+                .andExpect(jsonPath("$.data.userInfo.googleLinked").value(true));
+    }
+
+    @Test
+    @DisplayName("POST /api/auth/google: Should return 400 when Google token is blank")
+    void authenticateWithGoogleToken_ValidationError() throws Exception {
+        GoogleTokenLoginRequest request = new GoogleTokenLoginRequest("");
+
+        mockMvc.perform(post("/api/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
 }
