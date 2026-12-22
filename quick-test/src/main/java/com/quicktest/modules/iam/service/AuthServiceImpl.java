@@ -98,13 +98,11 @@ public class AuthServiceImpl implements AuthService {
     public AuthResponse login(LoginRequest request) {
         String usernameOrEmail = request.getUsernameOrEmail().trim();
 
-        // Fail fast with a clear message if an SSO-only account has no local password yet
+        // Reject accounts without a local password using a generic 401 response to prevent account enumeration
         userRepository.findByUsernameOrEmail(usernameOrEmail)
                 .filter(existing -> !existing.hasLocalPassword())
                 .ifPresent(existing -> {
-                    throw new AppException(
-                            "This account has no local password yet. Please sign in with Google or your linked account.",
-                            HttpStatus.FORBIDDEN);
+                    throw new AppException("Invalid username or password", HttpStatus.UNAUTHORIZED);
                 });
 
         // 1. Authenticate user via AuthenticationManager
@@ -120,9 +118,7 @@ public class AuthServiceImpl implements AuthService {
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userPrincipal.getId()));
 
         if (!user.hasLocalPassword()) {
-            throw new AppException(
-                    "This account has no local password yet. Please sign in with Google or your linked account.",
-                    HttpStatus.FORBIDDEN);
+            throw new AppException("Invalid username or password", HttpStatus.UNAUTHORIZED);
         }
 
         user.recordLogin();
@@ -253,7 +249,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     @AuditLog(module = "AUTH", action = "UPDATE_PASSWORD", logParams = false)
-    public void updatePassword(UserDetailsImpl currentUser, UpdatePasswordRequest request) {
+    public AuthResponse updatePassword(UserDetailsImpl currentUser, UpdatePasswordRequest request) {
         if (currentUser == null) {
             throw new AppException("User is not authenticated", HttpStatus.UNAUTHORIZED);
         }
@@ -269,9 +265,9 @@ public class AuthServiceImpl implements AuthService {
         // 2. Initialize local password for SSO-only accounts without requiring oldPassword
         if (!user.hasLocalPassword()) {
             user.setInitialPassword(passwordEncoder.encode(request.getNewPassword()));
-            userRepository.save(user);
+            User savedUser = userRepository.save(user);
             log.info("User {} initialized their local password", user.getUsername());
-            return;
+            return issueAuthTokens(savedUser);
         }
 
         // 3. Require and verify current password for accounts that already have a local password
@@ -287,10 +283,11 @@ public class AuthServiceImpl implements AuthService {
             throw new AppException("New password cannot be the same as current password", HttpStatus.BAD_REQUEST);
         }
 
-        // 5. Hash and update new password
+        // 5. Hash and update new password, then issue fresh tokens for the current session
         user.updatePassword(passwordEncoder.encode(request.getNewPassword()));
-        userRepository.save(user);
+        User savedUser = userRepository.save(user);
         log.info("User {} successfully updated their password", user.getUsername());
+        return issueAuthTokens(savedUser);
     }
 
     @Override

@@ -20,8 +20,9 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.stereotype.Component;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestTemplate;
-import org.springframework.web.util.UriComponentsBuilder;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -106,7 +107,7 @@ public class GoogleTokenValidator {
         } catch (AppException ae) {
             throw ae;
         } catch (Exception ex) {
-            log.warn("Google ID token validation failed ({}): {}", ex.getClass().getSimpleName(), ex.getMessage());
+            log.warn("Google ID token validation failed ({})", ex.getClass().getSimpleName());
             throw new AppException("Invalid or expired Google ID token", HttpStatus.UNAUTHORIZED);
         }
     }
@@ -117,13 +118,18 @@ public class GoogleTokenValidator {
      */
     private GoogleUserClaims validateAccessToken(String accessToken) {
         try {
-            String tokenInfoUrl = UriComponentsBuilder.fromUriString(GOOGLE_TOKENINFO_URI)
-                    .queryParam("access_token", accessToken)
-                    .toUriString();
+            // Send access_token in form-encoded POST body to keep sensitive tokens out of URLs and HTTP logs
+            HttpHeaders tokenInfoHeaders = new HttpHeaders();
+            tokenInfoHeaders.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+            tokenInfoHeaders.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+            MultiValueMap<String, String> tokenInfoForm = new LinkedMultiValueMap<>();
+            tokenInfoForm.add("access_token", accessToken);
+            HttpEntity<MultiValueMap<String, String>> tokenInfoEntity = new HttpEntity<>(tokenInfoForm, tokenInfoHeaders);
 
             @SuppressWarnings("unchecked")
-            ResponseEntity<Map<String, Object>> tokenInfoResponse = (ResponseEntity<Map<String, Object>>) (ResponseEntity<?>) restTemplate.getForEntity(
-                    tokenInfoUrl,
+            ResponseEntity<Map<String, Object>> tokenInfoResponse = (ResponseEntity<Map<String, Object>>) (ResponseEntity<?>) restTemplate.postForEntity(
+                    GOOGLE_TOKENINFO_URI,
+                    tokenInfoEntity,
                     Map.class
             );
 
@@ -177,7 +183,7 @@ public class GoogleTokenValidator {
         } catch (AppException ae) {
             throw ae;
         } catch (Exception ex) {
-            log.warn("Google access token validation failed ({}): {}", ex.getClass().getSimpleName(), ex.getMessage());
+            log.warn("Google access token validation failed ({})", ex.getClass().getSimpleName());
             throw new AppException("Invalid or expired Google access token", HttpStatus.UNAUTHORIZED);
         }
     }

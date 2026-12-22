@@ -42,9 +42,9 @@ public interface AuthService {
     UserSummaryDto updateProfile(UserDetailsImpl currentUser, com.quicktest.modules.iam.dto.UpdateProfileRequest request);
 
     /**
-     * Update password for the currently authenticated user.
+     * Update password for the currently authenticated user and issue fresh auth tokens.
      */
-    void updatePassword(UserDetailsImpl currentUser, com.quicktest.modules.iam.dto.UpdatePasswordRequest request);
+    AuthResponse updatePassword(UserDetailsImpl currentUser, com.quicktest.modules.iam.dto.UpdatePasswordRequest request);
 
     /**
      * Authenticate or register an account via an existing QuickBite SSO Access Token.

@@ -139,14 +139,14 @@ public class AuthController {
     }
 
     /**
-     * Change password of the currently authenticated user.
+     * Change password of the currently authenticated user and return refreshed auth tokens.
      */
     @PutMapping("/password")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<ApiResponse<Void>> updatePassword(
+    public ResponseEntity<ApiResponse<AuthResponse>> updatePassword(
             @AuthenticationPrincipal UserDetailsImpl currentUser,
             @Valid @RequestBody UpdatePasswordRequest request) {
-        authService.updatePassword(currentUser, request);
-        return ResponseEntity.ok(ApiResponse.success(null, "Password updated successfully"));
+        AuthResponse response = authService.updatePassword(currentUser, request);
+        return ResponseEntity.ok(ApiResponse.success(response, "Password updated successfully"));
     }
 }

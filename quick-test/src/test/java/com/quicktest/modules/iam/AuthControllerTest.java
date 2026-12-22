@@ -236,15 +236,25 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("PUT /api/auth/password: Should return 200 when password update request is valid")
+    @DisplayName("PUT /api/auth/password: Should return 200 with refreshed AuthResponse when password update is valid")
     void updatePassword_Success() throws Exception {
         UpdatePasswordRequest request = new UpdatePasswordRequest("oldSecret123", "newSecret123", "newSecret123");
+        AuthResponse response = AuthResponse.builder()
+                .accessToken("refreshed-access-jwt")
+                .refreshToken("refreshed-refresh-jwt")
+                .tokenType("Bearer")
+                .expiresIn(3600000L)
+                .userInfo(sampleUserDto)
+                .build();
+
+        when(authService.updatePassword(any(), any(UpdatePasswordRequest.class))).thenReturn(response);
 
         mockMvc.perform(put("/api/auth/password")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(200))
+                .andExpect(jsonPath("$.data.accessToken").value("refreshed-access-jwt"))
                 .andExpect(jsonPath("$.message").value("Password updated successfully"));
     }
 
