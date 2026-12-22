@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { isSafeInternalPath } from './lib/redirect';
 
 const AUTH_COOKIE_NAME = 'access_token';
 
@@ -37,13 +38,8 @@ export function middleware(request: NextRequest) {
       request.nextUrl.searchParams.get('callbackUrl') ||
       request.nextUrl.searchParams.get('redirect');
 
-    if (
-      rawCallback &&
-      rawCallback.startsWith('/') &&
-      !rawCallback.startsWith('/login') &&
-      !rawCallback.startsWith('/register')
-    ) {
-      return NextResponse.redirect(new URL(rawCallback, request.url));
+    if (isSafeInternalPath(rawCallback)) {
+      return NextResponse.redirect(new URL(rawCallback.trim(), request.url));
     }
   }
 

@@ -9,47 +9,15 @@ import { Button } from '@/components/common/Button';
 import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
 import { authenticateQuickBiteToken } from '@/services/quickBiteAuth.service';
 import { useAuthStore } from '@/stores/authStore';
+import { resolveAuthDestination } from '@/lib/redirect';
 import { apiClient } from '@/lib/axios';
 import type { AxiosError } from 'axios';
-import type { ApiResponse, LoginResponse, User } from '@/types/auth';
+import type { ApiResponse, LoginResponse } from '@/types/auth';
 
 interface FormErrors {
   usernameOrEmail?: string;
   password?: string;
   general?: string;
-}
-
-function getDestination(user: User | null | undefined, rawCallbackUrl: string | null): string {
-  const userRoles: string[] =
-    Array.isArray(user?.roles) && user.roles.length > 0
-      ? user.roles
-      : user?.role
-        ? [user.role]
-        : [];
-
-  const normalizedRoles = userRoles.map((r) => r.replace(/^ROLE_/, '').toUpperCase());
-  const isAdmin = normalizedRoles.includes('ADMIN');
-  const isTeacher = normalizedRoles.includes('TEACHER');
-  const defaultHome = isAdmin ? '/admin' : isTeacher ? '/teacher' : '/student';
-
-  if (
-    rawCallbackUrl &&
-    rawCallbackUrl.startsWith('/') &&
-    !rawCallbackUrl.startsWith('/login') &&
-    !rawCallbackUrl.startsWith('/register') &&
-    !rawCallbackUrl.startsWith('/signin-oidc')
-  ) {
-    // Strictly verify role boundaries before respecting callbackUrl
-    if (rawCallbackUrl.startsWith('/admin')) {
-      return isAdmin ? rawCallbackUrl : defaultHome;
-    }
-    if (rawCallbackUrl.startsWith('/teacher')) {
-      return (isAdmin || isTeacher) ? rawCallbackUrl : defaultHome;
-    }
-    return rawCallbackUrl;
-  }
-
-  return defaultHome;
 }
 
 function LoginForm() {
@@ -66,7 +34,7 @@ function LoginForm() {
   // Auto-redirect if already authenticated (prevents staying stuck on /login?callbackUrl=...)
   React.useEffect(() => {
     if (isAuthenticated && user) {
-      const destination = getDestination(user, callbackUrl);
+      const destination = resolveAuthDestination(user, callbackUrl);
       window.location.replace(destination);
     }
   }, [isAuthenticated, user, callbackUrl]);
@@ -83,7 +51,7 @@ function LoginForm() {
     authenticateQuickBiteToken(ssoTokenParam)
       .then((data) => {
         login(data.accessToken, data.refreshToken, data.userInfo);
-        const destination = getDestination(data.userInfo, callbackUrl);
+        const destination = resolveAuthDestination(data.userInfo, callbackUrl);
         window.location.replace(destination);
       })
       .catch((err) => {
@@ -174,7 +142,7 @@ function LoginForm() {
 
         login(accessToken, refreshToken, userInfo);
 
-        const destination = getDestination(userInfo, callbackUrl);
+        const destination = resolveAuthDestination(userInfo, callbackUrl);
         // Hard navigation ensures cookies are sent in HTTP headers and clears stale Next.js RSC router cache
         window.location.replace(destination);
         return;

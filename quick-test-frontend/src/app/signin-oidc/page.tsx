@@ -6,40 +6,8 @@ import { useSearchParams } from 'next/navigation';
 import { Loader2, AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/common/Button';
 import { useAuthStore } from '@/stores/authStore';
+import { resolveAuthDestination } from '@/lib/redirect';
 import { authenticateQuickBiteCode } from '@/services/quickBiteAuth.service';
-import type { User } from '@/types/auth';
-
-function getDestination(user: User | null | undefined, rawCallbackUrl?: string | null): string {
-  const userRoles: string[] =
-    Array.isArray(user?.roles) && user.roles.length > 0
-      ? user.roles
-      : user?.role
-        ? [user.role]
-        : [];
-
-  const normalizedRoles = userRoles.map((r) => r.replace(/^ROLE_/, '').toUpperCase());
-  const isAdmin = normalizedRoles.includes('ADMIN');
-  const isTeacher = normalizedRoles.includes('TEACHER');
-  const defaultHome = isAdmin ? '/admin' : isTeacher ? '/teacher' : '/student';
-
-  if (
-    rawCallbackUrl &&
-    rawCallbackUrl.startsWith('/') &&
-    !rawCallbackUrl.startsWith('/login') &&
-    !rawCallbackUrl.startsWith('/register') &&
-    !rawCallbackUrl.startsWith('/signin-oidc')
-  ) {
-    if (rawCallbackUrl.startsWith('/admin')) {
-      return isAdmin ? rawCallbackUrl : defaultHome;
-    }
-    if (rawCallbackUrl.startsWith('/teacher')) {
-      return (isAdmin || isTeacher) ? rawCallbackUrl : defaultHome;
-    }
-    return rawCallbackUrl;
-  }
-
-  return defaultHome;
-}
 
 function SigninOidcContent() {
   const searchParams = useSearchParams();
@@ -105,7 +73,7 @@ function SigninOidcContent() {
         sessionStorage.removeItem('quickbite_sso_callback');
         sessionStorage.removeItem('quickbite_sso_state');
 
-        const destination = getDestination(data.userInfo, savedCallback);
+        const destination = resolveAuthDestination(data.userInfo, savedCallback);
         setTimeout(() => {
           window.location.replace(destination);
         }, 350);

@@ -31,7 +31,7 @@ import { Input } from '@/components/common/Input';
 import { useAuthStore } from '@/stores/authStore';
 import { apiClient } from '@/lib/axios';
 import { formatDateTime } from '@/lib/utils';
-import type { ApiResponse } from '@/types/auth';
+import type { ApiResponse, AuthResponse } from '@/types/auth';
 import toast from 'react-hot-toast';
 
 interface DetailedProfile {
@@ -47,12 +47,12 @@ interface DetailedProfile {
   hasPassword?: boolean;
   isActive?: boolean;
   createdAt?: string;
-  lastLoginAt?: string;
+  lastLoginAt?: string | null;
 }
 
 export default function TeacherProfilePage() {
   const router = useRouter();
-  const { user, activeRole, logout, setUser } = useAuthStore();
+  const { user, activeRole, login, logout, setUser } = useAuthStore();
   const [profile, setProfile] = useState<DetailedProfile | null>(user as DetailedProfile | null);
   const [isLoading, setIsLoading] = useState(false);
   const [isCopiedId, setIsCopiedId] = useState(false);
@@ -196,7 +196,7 @@ export default function TeacherProfilePage() {
         ? { oldPassword, newPassword, confirmPassword }
         : { newPassword, confirmPassword };
 
-      await apiClient.put<ApiResponse<void>>(
+      const res = await apiClient.put<ApiResponse<AuthResponse>>(
         '/auth/password',
         payload,
         {
@@ -207,12 +207,23 @@ export default function TeacherProfilePage() {
         }
       );
 
-      setProfile((prev) => (prev ? { ...prev, hasPassword: true } : prev));
-      if (user) {
-        setUser({
-          ...user,
+      const authData = res.data?.data;
+      if (authData?.accessToken) {
+        // Refresh the active browser session with the new tokenVersion while keeping other devices invalidated
+        login(authData.accessToken, authData.refreshToken, authData.userInfo);
+        setProfile((prev) => ({
+          ...(prev ?? authData.userInfo),
+          ...authData.userInfo,
           hasPassword: true,
-        });
+        }));
+      } else {
+        setProfile((prev) => (prev ? { ...prev, hasPassword: true } : prev));
+        if (user) {
+          setUser({
+            ...user,
+            hasPassword: true,
+          });
+        }
       }
 
       setIsChangePasswordOpen(false);

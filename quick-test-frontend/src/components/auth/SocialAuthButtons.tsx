@@ -3,47 +3,15 @@
 import React, { useState } from 'react';
 import { Loader2, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
+import { resolveAuthDestination } from '@/lib/redirect';
 import { GoogleSignInCancelledError, signInWithGoogle } from '@/services/googleAuth.service';
 import { redirectToQuickBiteLogin } from '@/services/quickBiteAuth.service';
-import type { User } from '@/types/auth';
 
 interface SocialAuthButtonsProps {
   mode: 'login' | 'register';
   callbackUrl?: string | null;
   disabled?: boolean;
   onError?: (message: string) => void;
-}
-
-function getDestination(user: User | null | undefined, rawCallbackUrl?: string | null): string {
-  const userRoles: string[] =
-    Array.isArray(user?.roles) && user.roles.length > 0
-      ? user.roles
-      : user?.role
-        ? [user.role]
-        : [];
-
-  const normalizedRoles = userRoles.map((r) => r.replace(/^ROLE_/, '').toUpperCase());
-  const isAdmin = normalizedRoles.includes('ADMIN');
-  const isTeacher = normalizedRoles.includes('TEACHER');
-  const defaultHome = isAdmin ? '/admin' : isTeacher ? '/teacher' : '/student';
-
-  if (
-    rawCallbackUrl &&
-    rawCallbackUrl.startsWith('/') &&
-    !rawCallbackUrl.startsWith('/login') &&
-    !rawCallbackUrl.startsWith('/register') &&
-    !rawCallbackUrl.startsWith('/signin-oidc')
-  ) {
-    if (rawCallbackUrl.startsWith('/admin')) {
-      return isAdmin ? rawCallbackUrl : defaultHome;
-    }
-    if (rawCallbackUrl.startsWith('/teacher')) {
-      return isAdmin || isTeacher ? rawCallbackUrl : defaultHome;
-    }
-    return rawCallbackUrl;
-  }
-
-  return defaultHome;
 }
 
 /**
@@ -65,7 +33,7 @@ export function SocialAuthButtons({
     try {
       const data = await signInWithGoogle();
       login(data.accessToken, data.refreshToken, data.userInfo);
-      const destination = getDestination(data.userInfo, callbackUrl);
+      const destination = resolveAuthDestination(data.userInfo, callbackUrl);
       window.location.replace(destination);
     } catch (err) {
       setPendingProvider(null);
