@@ -22,6 +22,7 @@ import java.util.List;
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final WebSocketAuthInterceptor authInterceptor;
+    private final WebSocketCookieHandshakeInterceptor cookieHandshakeInterceptor;
 
     @Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:5173,http://localhost:4173,http://127.0.0.1:3000,http://127.0.0.1:5173}")
     private List<String> allowedOrigins;
@@ -35,10 +36,12 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
         // Standard pure WebSocket endpoint for mobile / native / modern browser clients
         registry.addEndpoint("/ws-exam")
+                .addInterceptors(cookieHandshakeInterceptor)
                 .setAllowedOriginPatterns(patterns);
 
         // SockJS fallback endpoint for legacy browsers
         registry.addEndpoint("/ws-exam")
+                .addInterceptors(cookieHandshakeInterceptor)
                 .setAllowedOriginPatterns(patterns)
                 .withSockJS();
     }

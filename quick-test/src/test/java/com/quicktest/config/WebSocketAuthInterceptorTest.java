@@ -24,6 +24,8 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -98,6 +100,76 @@ class WebSocketAuthInterceptorTest {
         Message<?> msg = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
 
         assertThrows(AccessDeniedException.class, () -> interceptor.preSend(msg, channel));
+    }
+
+    @Test
+    @DisplayName("STOMP CONNECT should authenticate using access token captured from handshake cookie")
+    void connect_AuthenticatesFromCookieSessionAttribute() {
+        UUID userId = UUID.randomUUID();
+        User teacher = User.builder()
+                .id(userId)
+                .username("ws_cookie_teacher")
+                .email("ws@test.com")
+                .role(Role.TEACHER)
+                .tokenVersion(0)
+                .isActive(true)
+                .build();
+        UserDetailsImpl principal = UserDetailsImpl.build(teacher);
+
+        when(jwtTokenProvider.validateAccessToken("cookie-ws-jwt")).thenReturn(true);
+        when(jwtTokenProvider.getJtiFromToken("cookie-ws-jwt")).thenReturn("jti-ws-1");
+        when(tokenRevocationService.isAccessTokenRevoked("jti-ws-1")).thenReturn(false);
+        when(jwtTokenProvider.getUserIdFromToken("cookie-ws-jwt")).thenReturn(userId);
+        when(jwtTokenProvider.getTokenVersionFromToken("cookie-ws-jwt")).thenReturn(0);
+        when(userDetailsService.loadUserById(userId)).thenReturn(principal);
+
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        Map<String, Object> sessionAttrs = new HashMap<>();
+        sessionAttrs.put(WebSocketCookieHandshakeInterceptor.ACCESS_TOKEN_SESSION_ATTR, "cookie-ws-jwt");
+        accessor.setSessionAttributes(sessionAttrs);
+        accessor.setLeaveMutable(true);
+
+        Message<?> msg = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+        interceptor.preSend(msg, channel);
+
+        assertNotNull(accessor.getUser());
+        assertEquals("ws_cookie_teacher", accessor.getUser().getName());
+    }
+
+    @Test
+    @DisplayName("STOMP CONNECT should prioritize Authorization header over handshake cookie")
+    void connect_PrioritizesAuthorizationHeaderOverCookieSessionAttribute() {
+        UUID userId = UUID.randomUUID();
+        User teacher = User.builder()
+                .id(userId)
+                .username("ws_header_teacher")
+                .email("header@test.com")
+                .role(Role.TEACHER)
+                .tokenVersion(0)
+                .isActive(true)
+                .build();
+        UserDetailsImpl principal = UserDetailsImpl.build(teacher);
+
+        when(jwtTokenProvider.validateAccessToken("header-ws-jwt")).thenReturn(true);
+        when(jwtTokenProvider.getJtiFromToken("header-ws-jwt")).thenReturn("jti-ws-2");
+        when(tokenRevocationService.isAccessTokenRevoked("jti-ws-2")).thenReturn(false);
+        when(jwtTokenProvider.getUserIdFromToken("header-ws-jwt")).thenReturn(userId);
+        when(jwtTokenProvider.getTokenVersionFromToken("header-ws-jwt")).thenReturn(0);
+        when(userDetailsService.loadUserById(userId)).thenReturn(principal);
+
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.setNativeHeader("Authorization", "Bearer header-ws-jwt");
+        Map<String, Object> sessionAttrs = new HashMap<>();
+        sessionAttrs.put(WebSocketCookieHandshakeInterceptor.ACCESS_TOKEN_SESSION_ATTR, "cookie-ws-jwt");
+        accessor.setSessionAttributes(sessionAttrs);
+        accessor.setLeaveMutable(true);
+
+        Message<?> msg = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+        interceptor.preSend(msg, channel);
+
+        verify(jwtTokenProvider).validateAccessToken("header-ws-jwt");
+        assertNotNull(accessor.getUser());
+        assertEquals("ws_header_teacher", accessor.getUser().getName());
     }
 
     private Message<?> createSubscribeMessage(String destination, UsernamePasswordAuthenticationToken auth) {

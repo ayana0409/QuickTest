@@ -83,6 +83,14 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             token = accessor.getFirstNativeHeader("token");
         }
 
+        if ((token == null || token.isBlank()) && accessor.getSessionAttributes() != null) {
+            Object cookieToken = accessor.getSessionAttributes()
+                    .get(WebSocketCookieHandshakeInterceptor.ACCESS_TOKEN_SESSION_ATTR);
+            if (cookieToken instanceof String s && !s.isBlank()) {
+                token = s.trim();
+            }
+        }
+
         String guestHeader = accessor.getFirstNativeHeader("X-Guest-Identifier");
         if (guestHeader != null && !guestHeader.isBlank() && accessor.getSessionAttributes() != null) {
             accessor.getSessionAttributes().put("guestIdentifier", guestHeader.trim());
