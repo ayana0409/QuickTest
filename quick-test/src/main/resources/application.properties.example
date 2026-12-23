@@ -112,6 +112,18 @@ app.oauth.google.enabled=${GOOGLE_OAUTH_ENABLED:false}
 app.oauth.google.client-id=${GOOGLE_OAUTH_CLIENT_ID:}
 
 # -------------------------------------------------------------------
+# Auth HttpOnly Cookie Configuration
+# -------------------------------------------------------------------
+# Leave domain blank for localhost; set to .yourdomain.com in production
+app.auth.cookie.domain=${APP_AUTH_COOKIE_DOMAIN:}
+app.auth.cookie.secure=${APP_AUTH_COOKIE_SECURE:false}
+app.auth.cookie.same-site=${APP_AUTH_COOKIE_SAME_SITE:Lax}
+app.auth.cookie.access-token-name=${APP_AUTH_COOKIE_ACCESS_TOKEN_NAME:quick-test-access-token}
+app.auth.cookie.refresh-token-name=${APP_AUTH_COOKIE_REFRESH_TOKEN_NAME:quick-test-refresh-token}
+app.auth.cookie.path=${APP_AUTH_COOKIE_PATH:/}
+app.auth.cookie.refresh-path=${APP_AUTH_COOKIE_REFRESH_PATH:/}
+
+# -------------------------------------------------------------------
 # Logging Configuration
 # -------------------------------------------------------------------
 logging.level.root=INFO

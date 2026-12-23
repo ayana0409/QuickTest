@@ -29,6 +29,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtTokenProvider jwtTokenProvider;
     private final UserDetailsServiceImpl userDetailsService;
     private final TokenRevocationService tokenRevocationService;
+    private final AuthCookieService authCookieService;
     private final com.quicktest.core.security.sso.QuickBiteTokenValidator quickBiteTokenValidator;
     private final com.quicktest.modules.iam.service.SsoUserProvisioningService ssoUserProvisioningService;
 
@@ -94,7 +95,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Extract Bearer token from the Authorization HTTP header.
+     * Extract JWT token from Authorization Bearer header first, falling back to HttpOnly cookie.
      */
     private String parseJwt(HttpServletRequest request) {
         String headerAuth = request.getHeader("Authorization");
@@ -103,6 +104,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return headerAuth.substring(7);
         }
 
-        return null;
+        return authCookieService.extractAccessToken(request);
     }
 }

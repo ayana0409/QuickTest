@@ -78,7 +78,10 @@ class QuickBiteSsoTest {
                                 googleTokenValidator,
                                 new GoogleUserProvisioningService(userRepository));
 
-                AuthController authController = new AuthController(authService);
+                AuthController authController = new AuthController(
+                                authService,
+                                new com.quicktest.core.security.AuthCookieService(
+                                                new com.quicktest.core.security.AuthCookieProperties()));
                 mockMvc = MockMvcBuilders.standaloneSetup(authController).build();
         }
 
