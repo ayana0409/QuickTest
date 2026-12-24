@@ -1,7 +1,12 @@
+import axios from 'axios';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import type { User, Role } from '@/types/auth';
-import { setAuthCookie, getAuthCookie, removeAuthCookie, setRefreshTokenCookie, getRefreshTokenCookie, removeRefreshTokenCookie } from '@/lib/cookie';
+import type { ApiResponse, LoginResponse, Role, User } from '@/types/auth';
+import { removeLegacyAuthCookies } from '@/lib/cookie';
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8080/api';
+
+let initializeInFlight: Promise<void> | null = null;
 
 interface AuthState {
   user: User | null;
@@ -14,11 +19,12 @@ interface AuthState {
 
   // Actions
   login: (token: string, refreshToken: string, user: User) => void;
-  logout: () => void;
+  logout: () => Promise<void>;
+  clearAuthState: () => void;
   setUser: (user: User) => void;
   setToken: (token: string) => void;
   setRefreshToken: (refreshToken: string) => void;
-  initializeAuth: () => void;
+  initializeAuth: () => Promise<void>;
   isLoggedIn: () => boolean;
   hasRole: (role: Role | string) => boolean;
   setActiveRole: (role: string) => void;
@@ -39,6 +45,16 @@ const resolveDefaultRole = (user: User | null): string | null => {
   return normalized[0] || null;
 };
 
+const clearLegacyBrowserTokens = () => {
+  removeLegacyAuthCookies();
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem('token');
+    localStorage.removeItem('accessToken');
+    localStorage.removeItem('refreshToken');
+    localStorage.removeItem('user');
+  }
+};
+
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
@@ -50,22 +66,14 @@ export const useAuthStore = create<AuthState>()(
       isInitialized: false,
       activeRole: null,
 
-      login: (token: string, refreshToken: string, user: User) => {
-        // Dual-Storage: persist token in both Cookie (for Next.js Middleware) and localStorage
-        setAuthCookie(token);
-        setRefreshTokenCookie(refreshToken);
-
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('token', token);
-          localStorage.setItem('accessToken', token);
-          localStorage.setItem('refreshToken', refreshToken);
-        }
-
+      login: (_token: string, _refreshToken: string, user: User) => {
+        // Backend issues HttpOnly cookies; clear any legacy browser-readable tokens
+        clearLegacyBrowserTokens();
         const activeRole = resolveDefaultRole(user);
 
         set({
-          token,
-          refreshToken,
+          token: null,
+          refreshToken: null,
           user,
           activeRole,
           isAuthenticated: true,
@@ -74,18 +82,8 @@ export const useAuthStore = create<AuthState>()(
         });
       },
 
-      logout: () => {
-        // Clear Dual-Storage: delete cookie and local storage keys
-        removeAuthCookie();
-        removeRefreshTokenCookie();
-
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('token');
-          localStorage.removeItem('accessToken');
-          localStorage.removeItem('refreshToken');
-          localStorage.removeItem('user');
-        }
-
+      clearAuthState: () => {
+        clearLegacyBrowserTokens();
         set({
           user: null,
           token: null,
@@ -95,6 +93,16 @@ export const useAuthStore = create<AuthState>()(
           isLoading: false,
           isInitialized: true,
         });
+      },
+
+      logout: async () => {
+        try {
+          await axios.post(`${API_BASE_URL}/auth/logout`, {}, { withCredentials: true });
+        } catch {
+          // Always clear local UI state even if network or cookie revocation fails
+        } finally {
+          get().clearAuthState();
+        }
       },
 
       setUser: (user: User) => {
@@ -125,77 +133,87 @@ export const useAuthStore = create<AuthState>()(
         return roles;
       },
 
-      setToken: (token: string) => {
-        setAuthCookie(token);
-
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('token', token);
-          localStorage.setItem('accessToken', token);
-        }
-
-        set({ token, isAuthenticated: !!token });
+      setToken: (_token: string) => {
+        clearLegacyBrowserTokens();
+        set({ token: null, isAuthenticated: true });
       },
 
-      setRefreshToken: (refreshToken: string) => {
-        setRefreshTokenCookie(refreshToken);
-
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('refreshToken', refreshToken);
-        }
-
-        set({ refreshToken });
+      setRefreshToken: (_refreshToken: string) => {
+        clearLegacyBrowserTokens();
+        set({ refreshToken: null });
       },
 
-      initializeAuth: () => {
+      initializeAuth: async () => {
         if (typeof window === 'undefined') return;
+        clearLegacyBrowserTokens();
 
-        const cookieToken = getAuthCookie();
-        const localToken = localStorage.getItem('token') || localStorage.getItem('accessToken');
-        const token = cookieToken || localToken;
-
-        const cookieRefreshToken = getRefreshTokenCookie();
-        const localRefreshToken = localStorage.getItem('refreshToken');
-        const refreshToken = cookieRefreshToken || localRefreshToken;
-
-        if (token) {
-          // Keep cookie and localStorage in sync
-          if (!cookieToken) {
-            setAuthCookie(token);
-          }
-          if (!localToken) {
-            localStorage.setItem('token', token);
-            localStorage.setItem('accessToken', token);
-          }
-          if (refreshToken) {
-             if (!cookieRefreshToken) setRefreshTokenCookie(refreshToken);
-             if (!localRefreshToken) localStorage.setItem('refreshToken', refreshToken);
-          }
-
-          const currentToken = get().token;
-          const currentUser = get().user;
-          const currentActiveRole = get().activeRole || resolveDefaultRole(currentUser);
-
-          if (!currentToken) {
-            set({ token, refreshToken, activeRole: currentActiveRole, isAuthenticated: true, isInitialized: true });
-          } else if (!get().activeRole && currentUser) {
-            set({ activeRole: currentActiveRole, isInitialized: true });
-          } else {
-            set({ isInitialized: true });
-          }
-        } else if (get().isAuthenticated) {
-          // Token vanished from both storages
-          set({ user: null, token: null, refreshToken: null, activeRole: null, isAuthenticated: false, isInitialized: true });
-        } else {
-          set({ isInitialized: true });
+        if (get().isInitialized && get().isAuthenticated && get().user) {
+          return;
         }
+
+        if (initializeInFlight) {
+          return initializeInFlight;
+        }
+
+        initializeInFlight = (async () => {
+          try {
+            const meResponse = await axios.get<ApiResponse<User>>(`${API_BASE_URL}/auth/me`, {
+              withCredentials: true,
+            });
+            const fetchedUser = meResponse.data?.data;
+            if (fetchedUser) {
+              set({
+                user: fetchedUser,
+                token: null,
+                refreshToken: null,
+                activeRole: get().activeRole || resolveDefaultRole(fetchedUser),
+                isAuthenticated: true,
+                isInitialized: true,
+              });
+              return;
+            }
+            get().clearAuthState();
+          } catch (err) {
+            const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+            if (status === 401) {
+              try {
+                const refreshResponse = await axios.post<ApiResponse<LoginResponse>>(
+                  `${API_BASE_URL}/auth/refresh`,
+                  {},
+                  { withCredentials: true }
+                );
+                const refreshedUser = refreshResponse.data?.data?.userInfo;
+                if (refreshedUser) {
+                  set({
+                    user: refreshedUser,
+                    token: null,
+                    refreshToken: null,
+                    activeRole: get().activeRole || resolveDefaultRole(refreshedUser),
+                    isAuthenticated: true,
+                    isInitialized: true,
+                  });
+                  return;
+                }
+              } catch {
+                // Fall through to clear auth state
+              }
+              get().clearAuthState();
+            } else if (status === 403) {
+              get().clearAuthState();
+            } else {
+              // Preserve cached user info only when backend is temporarily unreachable
+              set({ isInitialized: true });
+            }
+          } finally {
+            initializeInFlight = null;
+          }
+        })();
+
+        return initializeInFlight;
       },
 
       isLoggedIn: () => {
-        if (get().isAuthenticated && get().token) return true;
-        if (typeof window === 'undefined') return false;
-        const cookieToken = getAuthCookie();
-        const localToken = localStorage.getItem('token') || localStorage.getItem('accessToken');
-        return Boolean((cookieToken && cookieToken.trim().length > 0) || (localToken && localToken.trim().length > 0));
+        return Boolean(get().isAuthenticated && get().user);
       },
 
       hasRole: (expectedRole: Role | string) => {
@@ -236,8 +254,6 @@ export const useAuthStore = create<AuthState>()(
       })),
       partialize: (state) => ({
         user: state.user,
-        token: state.token,
-        refreshToken: state.refreshToken,
         activeRole: state.activeRole,
         isAuthenticated: state.isAuthenticated,
       }),
