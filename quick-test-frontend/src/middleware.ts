@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isSafeInternalPath } from './lib/redirect';
 
-const AUTH_COOKIE_NAME = 'access_token';
+const AUTH_COOKIE_NAME = 'quick-test-access-token';
+const REFRESH_COOKIE_NAME = 'quick-test-refresh-token';
 
 // Protected routes requiring authentication
 const PROTECTED_PREFIXES = ['/admin', '/teacher', '/student', '/profile'];
@@ -12,19 +13,22 @@ const AUTH_ROUTES = ['/login', '/register'];
 
 /**
  * Next.js Edge Middleware for Server-side Route Protection.
- * Reads the 'access_token' cookie to enforce authentication boundaries before page rendering.
+ * Allows silent token refresh when the refresh cookie is still present.
  */
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  const token = request.cookies.get(AUTH_COOKIE_NAME)?.value;
-  const isAuthenticated = Boolean(token && token.trim().length > 0);
+  const accessToken = request.cookies.get(AUTH_COOKIE_NAME)?.value;
+  const refreshToken = request.cookies.get(REFRESH_COOKIE_NAME)?.value;
+  const hasAccessCookie = Boolean(accessToken && accessToken.trim().length > 0);
+  const hasRefreshCookie = Boolean(refreshToken && refreshToken.trim().length > 0);
+  const hasSessionCookie = hasAccessCookie || hasRefreshCookie;
 
-  // 1. Check if user is accessing protected routes without valid token
+  // 1. Check if user is accessing protected routes without any session cookie
   const isProtected = PROTECTED_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 
-  if (isProtected && !isAuthenticated) {
+  if (isProtected && !hasSessionCookie) {
     const loginUrl = new URL('/login', request.url);
     const callbackUrl = `${pathname}${search}`;
     loginUrl.searchParams.set('callbackUrl', callbackUrl);
@@ -32,8 +36,8 @@ export function middleware(request: NextRequest) {
   }
 
   // 2. Auth routes (/login, /register):
-  // If user already has a valid token and there is a callbackUrl, send them straight to callbackUrl
-  if (AUTH_ROUTES.includes(pathname) && isAuthenticated) {
+  // Only auto-redirect away when an active access cookie is already present
+  if (AUTH_ROUTES.includes(pathname) && hasAccessCookie) {
     const rawCallback =
       request.nextUrl.searchParams.get('callbackUrl') ||
       request.nextUrl.searchParams.get('redirect');

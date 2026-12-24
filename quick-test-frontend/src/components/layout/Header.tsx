@@ -43,9 +43,9 @@ export function Header({ onOpenMobileSidebar }: HeaderProps) {
     };
   }, []);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setIsUserDropdownOpen(false);
-    logout();
+    await logout();
     toast.success('Đã đăng xuất');
     router.push('/login');
   };

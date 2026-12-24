@@ -24,20 +24,20 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const callbackUrl = searchParams.get('callbackUrl') || searchParams.get('redirect');
 
-  const { login, isAuthenticated, user } = useAuthStore();
+  const { login, isAuthenticated, isInitialized, user } = useAuthStore();
   const [usernameOrEmail, setUsernameOrEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<FormErrors>({});
   const [isLoading, setIsLoading] = useState(false);
   const ssoProcessedRef = React.useRef(false);
 
-  // Auto-redirect if already authenticated (prevents staying stuck on /login?callbackUrl=...)
+  // Auto-redirect only after AuthProvider finishes verifying the session cookie
   React.useEffect(() => {
-    if (isAuthenticated && user) {
+    if (isInitialized && isAuthenticated && user) {
       const destination = resolveAuthDestination(user, callbackUrl);
       window.location.replace(destination);
     }
-  }, [isAuthenticated, user, callbackUrl]);
+  }, [isInitialized, isAuthenticated, user, callbackUrl]);
 
   // Auto-login if SSO token is passed in query parameters (e.g., redirect from QuickBite)
   React.useEffect(() => {

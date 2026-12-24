@@ -1,19 +1,25 @@
 package com.quicktest.modules.iam;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.quicktest.core.exception.GlobalExceptionHandler;
+import com.quicktest.core.security.AuthCookieProperties;
+import com.quicktest.core.security.AuthCookieService;
 import com.quicktest.core.security.UserDetailsImpl;
 import com.quicktest.modules.iam.controller.AuthController;
 import com.quicktest.modules.iam.dto.*;
 import com.quicktest.modules.iam.entity.Role;
 import com.quicktest.modules.iam.service.AuthService;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.test.web.servlet.MockMvc;
@@ -26,11 +32,15 @@ import org.springframework.web.method.support.ModelAndViewContainer;
 import java.util.List;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -43,6 +53,9 @@ class AuthControllerTest {
 
     @Mock
     private AuthService authService;
+
+    @Spy
+    private AuthCookieService authCookieService = new AuthCookieService(new AuthCookieProperties());
 
     @InjectMocks
     private AuthController authController;
@@ -88,6 +101,7 @@ class AuthControllerTest {
         };
 
         mockMvc = MockMvcBuilders.standaloneSetup(authController)
+                .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(authPrincipalResolver)
                 .build();
     }
@@ -147,7 +161,11 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(200))
                 .andExpect(jsonPath("$.data.accessToken").value("mock-jwt-access-token"))
-                .andExpect(jsonPath("$.data.refreshToken").value("mock-jwt-refresh-token"));
+                .andExpect(jsonPath("$.data.refreshToken").value("mock-jwt-refresh-token"))
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        hasItem(containsString("quick-test-access-token=mock-jwt-access-token"))))
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        hasItem(containsString("quick-test-refresh-token=mock-jwt-refresh-token"))));
     }
 
     @Test
@@ -173,7 +191,47 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.status").value(200))
                 .andExpect(jsonPath("$.data.accessToken").value("new-access-token"))
                 .andExpect(jsonPath("$.data.refreshToken").value("new-refresh-token"))
-                .andExpect(jsonPath("$.message").value("Token refreshed successfully"));
+                .andExpect(jsonPath("$.message").value("Token refreshed successfully"))
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        hasItem(containsString("quick-test-access-token=new-access-token"))));
+    }
+
+    @Test
+    @DisplayName("POST /api/auth/refresh: Should read refresh token from HttpOnly cookie when body is omitted")
+    void refreshToken_FromCookie_Success() throws Exception {
+        AuthResponse authResponse = AuthResponse.builder()
+                .accessToken("cookie-new-access")
+                .refreshToken("cookie-new-refresh")
+                .tokenType("Bearer")
+                .expiresIn(86400L)
+                .userInfo(sampleUserDto)
+                .build();
+
+        when(authService.refreshToken(any(RefreshTokenRequest.class))).thenReturn(authResponse);
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(new Cookie("quick-test-refresh-token", "cookie-refresh-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").value("cookie-new-access"))
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        hasItem(containsString("quick-test-refresh-token=cookie-new-refresh"))));
+    }
+
+    @Test
+    @DisplayName("POST /api/auth/logout: Should read tokens from HttpOnly cookies and clear both cookies")
+    void logout_ClearsAuthCookies_AndReadsFromCookies() throws Exception {
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(
+                                new Cookie("quick-test-access-token", "cookie-access"),
+                                new Cookie("quick-test-refresh-token", "cookie-refresh")
+                        ))
+                .andExpect(status().isOk())
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        hasItem(containsString("quick-test-access-token=; Path=/; Max-Age=0"))))
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        hasItem(containsString("quick-test-refresh-token=; Path=/; Max-Age=0"))));
+
+        verify(authService).logout("cookie-access", "cookie-refresh");
     }
 
     @Test

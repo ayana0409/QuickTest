@@ -99,8 +99,8 @@ export default function TeacherProfilePage() {
     setTimeout(() => setIsCopiedId(false), 2000);
   };
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     toast.success('Đăng xuất thành công');
     router.push('/login');
   };

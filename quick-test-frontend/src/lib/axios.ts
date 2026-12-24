@@ -1,11 +1,6 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import toast from 'react-hot-toast';
-import {
-  getAuthCookie,
-  removeAuthCookie,
-  getRefreshTokenCookie,
-  removeRefreshTokenCookie,
-} from './cookie';
+import { removeLegacyAuthCookies } from './cookie';
 import { getOrCreateExamSessionToken, getDeviceFingerprint } from './sessionFingerprint';
 import { useAuthStore } from '@/stores/authStore';
 import type { ApiResponse, LoginResponse } from '@/types/auth';
@@ -59,9 +54,11 @@ const BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8080/
 
 /**
  * Configured Axios instance for Quick Test backend communications.
+ * Sends HttpOnly authentication cookies automatically via withCredentials.
  */
 export const apiClient = axios.create({
   baseURL: BASE_URL,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -144,20 +141,12 @@ export function extractErrorMessage(error: AxiosError): string {
 }
 
 /**
- * Request Interceptor: Attach JWT token from cookie (primary) or localStorage (fallback).
+ * Request Interceptor: Attach guest/session headers and handle FormData boundary.
+ * Authentication tokens are sent automatically by the browser via HttpOnly cookies.
  */
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig): InternalAxiosRequestConfig => {
     if (typeof window !== 'undefined') {
-      const token =
-        getAuthCookie() ||
-        localStorage.getItem('token') ||
-        localStorage.getItem('accessToken');
-
-      if (token && config.headers) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
-
       // Attach guest candidate identifier header when present in localStorage
       const guestIdentifier = localStorage.getItem('quicktest_guest_id');
       if (guestIdentifier && config.headers) {
@@ -196,16 +185,16 @@ apiClient.interceptors.request.use(
 
 let isRefreshing = false;
 let failedQueue: Array<{
-  resolve: (value?: unknown) => void;
+  resolve: () => void;
   reject: (reason?: unknown) => void;
 }> = [];
 
-const processQueue = (error: AxiosError | null, token: string | null = null) => {
+const processQueue = (error: AxiosError | null) => {
   failedQueue.forEach((prom) => {
     if (error) {
       prom.reject(error);
     } else {
-      prom.resolve(token);
+      prom.resolve();
     }
   });
   failedQueue = [];
@@ -263,67 +252,44 @@ apiClient.interceptors.response.use(
   async (error: AxiosError) => {
     const originalRequest = error.config as CustomAxiosConfig & { _retry?: boolean };
 
-    // 1. Handle 401 Unauthorized token refresh
+    // 1. Handle 401 Unauthorized token refresh using HttpOnly refresh cookie
     if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
-      // Exclude authentication endpoints (/auth/login, /auth/register, /auth/sso, /auth/refresh)
       const isAuthEndpoint =
         originalRequest.url?.includes('/auth/login') ||
         originalRequest.url?.includes('/auth/register') ||
         originalRequest.url?.includes('/auth/sso') ||
-        originalRequest.url?.includes('/auth/refresh');
+        originalRequest.url?.includes('/auth/google') ||
+        originalRequest.url?.includes('/auth/refresh') ||
+        originalRequest.url?.includes('/auth/logout');
 
       if (!isAuthEndpoint) {
         if (isRefreshing) {
-          return new Promise((resolve, reject) => {
+          return new Promise<void>((resolve, reject) => {
             failedQueue.push({ resolve, reject });
           })
-            .then((token) => {
-              if (originalRequest.headers) {
-                originalRequest.headers.Authorization = `Bearer ${token}`;
-              }
-              return apiClient(originalRequest);
-            })
+            .then(() => apiClient(originalRequest))
             .catch((err) => Promise.reject(err));
         }
 
         originalRequest._retry = true;
         isRefreshing = true;
 
-        const refreshToken =
-          getRefreshTokenCookie() ||
-          (typeof window !== 'undefined' ? localStorage.getItem('refreshToken') : null);
-
-        if (!refreshToken) {
-          processQueue(error, null);
-          handleLogout();
-          if (!originalRequest.silent && originalRequest.showErrorToast !== false && typeof window !== 'undefined') {
-            toast.error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', {
-              id: 'session-expired',
-            });
-          }
-          return Promise.reject(error);
-        }
-
         try {
-          const response = await axios.post<ApiResponse<LoginResponse>>(`${BASE_URL}/auth/refresh`, {
-            refreshToken,
-          });
+          const response = await axios.post<ApiResponse<LoginResponse>>(
+            `${BASE_URL}/auth/refresh`,
+            {},
+            { withCredentials: true }
+          );
 
-          const { accessToken, refreshToken: newRefreshToken } = response.data.data;
-
-          // Update tokens in Zustand store (also updates cookie & localStorage)
-          useAuthStore.getState().setToken(accessToken);
-          useAuthStore.getState().setRefreshToken(newRefreshToken);
-
-          processQueue(null, accessToken);
-
-          if (originalRequest.headers) {
-            originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+          if (response.data?.data?.userInfo) {
+            useAuthStore.getState().setUser(response.data.data.userInfo);
           }
+
+          processQueue(null);
           return apiClient(originalRequest);
         } catch (err) {
-          processQueue(err as AxiosError, null);
-          handleLogout();
+          processQueue(err as AxiosError);
+          await handleSessionExpired();
           if (!originalRequest.silent && originalRequest.showErrorToast !== false && typeof window !== 'undefined') {
             toast.error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', {
               id: 'session-expired',
@@ -353,17 +319,17 @@ apiClient.interceptors.response.use(
   }
 );
 
-function handleLogout() {
+async function handleSessionExpired() {
   if (typeof window !== 'undefined') {
-    removeAuthCookie();
-    removeRefreshTokenCookie();
-    localStorage.removeItem('token');
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('user');
+    try {
+      // Ask backend to clear HttpOnly auth cookies so middleware does not redirect in a loop
+      await axios.post(`${BASE_URL}/auth/logout`, {}, { withCredentials: true });
+    } catch {
+      // Ignore network/401 errors while clearing expired cookies
+    }
 
-    // Clear Zustand store state
-    useAuthStore.getState().logout();
+    removeLegacyAuthCookies();
+    useAuthStore.getState().clearAuthState();
 
     const currentPath = window.location.pathname;
     if (

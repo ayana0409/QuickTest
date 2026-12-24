@@ -116,8 +116,8 @@ export function Sidebar({
   const navItems = roleNavItems[currentRole] || roleNavItems.STUDENT;
   const isProfileActive = pathname === '/profile' || pathname.startsWith('/teacher/profile');
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     router.push('/login');
   };
 

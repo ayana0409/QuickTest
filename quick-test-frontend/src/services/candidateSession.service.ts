@@ -1,4 +1,5 @@
 import { apiClient } from '@/lib/axios';
+import { useAuthStore } from '@/stores/authStore';
 import type { ApiResponse } from '@/types/auth';
 import type {
   ExamPaper,
@@ -27,8 +28,8 @@ export const candidateSessionService = {
     const finalPayload: StartExamRequest = { ...payload };
 
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('token') || localStorage.getItem('accessToken');
-      if (!token) {
+      const isLoggedIn = useAuthStore.getState().isAuthenticated;
+      if (!isLoggedIn) {
         if (!finalPayload.guestName) {
           finalPayload.guestName = localStorage.getItem('quicktest_guest_name') || undefined;
         }
