@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { useExamStore, type CandidateAnswerState } from '@/stores/examStore';
+import { useAuthStore } from '@/stores/authStore';
 import { candidateSessionService } from '@/services/candidateSession.service';
 import { stopAllAppWebcams } from '@/lib/webcamManager';
 import { exitFullscreenSafely, isExitingFullscreenSafely } from '@/lib/fullscreenManager';
@@ -202,10 +203,7 @@ export function useExamRunnerSession(attemptId: string) {
       setLoadError(null);
       try {
         if (!isUUID(attemptId)) {
-          const token =
-            typeof window !== 'undefined'
-              ? localStorage.getItem('token') || localStorage.getItem('accessToken')
-              : null;
+          const isLoggedIn = useAuthStore.getState().isAuthenticated;
           const guestName =
             typeof window !== 'undefined'
               ? localStorage.getItem('quicktest_guest_name')
@@ -215,7 +213,7 @@ export function useExamRunnerSession(attemptId: string) {
               ? localStorage.getItem('quicktest_guest_id')
               : null;
 
-          if (!token && (!guestName || !guestId)) {
+          if (!isLoggedIn && (!guestName || !guestId)) {
             setIsLoadingPaper(false);
             setShowGuestModal(true);
             return;
@@ -223,8 +221,8 @@ export function useExamRunnerSession(attemptId: string) {
 
           const paper = await candidateSessionService.startExam({
             accessCode: attemptId.toUpperCase(),
-            guestName: !token ? (guestName || undefined) : undefined,
-            guestIdentifier: !token ? (guestId || undefined) : undefined,
+            guestName: !isLoggedIn ? (guestName || undefined) : undefined,
+            guestIdentifier: !isLoggedIn ? (guestId || undefined) : undefined,
           });
           if (!isMounted) return;
 

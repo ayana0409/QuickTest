@@ -6,7 +6,7 @@ import { useForm } from 'react-hook-form';
 import toast from 'react-hot-toast';
 import { examService } from '@/services/exam.service';
 import { formatDateTimeForPayload } from '@/lib/utils';
-import { getAuthCookie } from '@/lib/cookie';
+import { useAuthStore } from '@/stores/authStore';
 import { connectWebSocket, subscribeTopic } from '@/lib/socket';
 import type { ExamDetailResponse, ExamUpdateRequest } from '@/types/exam';
 
@@ -97,33 +97,32 @@ export function useTeacherExamEditor() {
     fetchExamDetail();
   }, [fetchExamDetail]);
 
-  useEffect(() => {
-    if (!examId) return;
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
 
-    const token = getAuthCookie();
+  useEffect(() => {
+    if (!examId || !isAuthenticated) return;
+
     let sub: { unsubscribe: () => void } | null = null;
 
-    if (token) {
-      connectWebSocket(token, () => {
-        sub = subscribeTopic(`/topic/exams/${examId}/questions`, (message: any) => {
-          try {
-            const payload = typeof message?.body === 'string' ? JSON.parse(message.body) : message;
-            if (payload?.type === 'QUESTION_MEDIA_UPLOADED') {
-              fetchExamDetail();
-            }
-          } catch (err) {
-            console.error('Error handling live question update:', err);
+    connectWebSocket(undefined, () => {
+      sub = subscribeTopic(`/topic/exams/${examId}/questions`, (message: any) => {
+        try {
+          const payload = typeof message?.body === 'string' ? JSON.parse(message.body) : message;
+          if (payload?.type === 'QUESTION_MEDIA_UPLOADED') {
+            fetchExamDetail();
           }
-        });
+        } catch (err) {
+          console.error('Error handling live question update:', err);
+        }
       });
-    }
+    });
 
     return () => {
       if (sub && typeof sub.unsubscribe === 'function') {
         sub.unsubscribe();
       }
     };
-  }, [examId, fetchExamDetail]);
+  }, [examId, isAuthenticated, fetchExamDetail]);
 
   useEffect(() => {
     const hasPendingMedia = exam?.questions?.some(

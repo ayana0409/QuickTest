@@ -317,10 +317,6 @@ export class ProctoringRealtimeManager {
 
     const connectHeaders: Record<string, string> = {};
     if (typeof window !== 'undefined') {
-      const authToken = localStorage.getItem('token') || localStorage.getItem('accessToken');
-      if (authToken) {
-        connectHeaders['Authorization'] = `Bearer ${authToken}`;
-      }
       const guestId = localStorage.getItem('quicktest_guest_id');
       if (guestId) {
         connectHeaders['X-Guest-Identifier'] = guestId;

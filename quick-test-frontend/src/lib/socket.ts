@@ -65,12 +65,9 @@ export function connectWebSocket(
     return stompClient;
   }
 
-  const effectiveToken =
-    token || localStorage.getItem('token') || localStorage.getItem('accessToken');
-
   const headers: Record<string, string> = {};
-  if (effectiveToken) {
-    headers['Authorization'] = `Bearer ${effectiveToken}`;
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
   }
 
   const wsEndpoint = getWebSocketUrl(WS_URL);
