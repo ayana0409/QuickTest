@@ -149,7 +149,6 @@ public class AuthController {
      * Logout, revoke current tokens (from header/body or HttpOnly cookies), and clear auth cookies.
      */
     @PostMapping("/logout")
-    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<Void>> logout(
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestBody(required = false) RefreshTokenRequest request,
