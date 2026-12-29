@@ -86,8 +86,8 @@ public class GlobalRateLimitFilter extends OncePerRequestFilter {
             return;
         }
 
-        // 2. Skip whitelisted paths
-        String requestPath = request.getRequestURI();
+        // 2. Normalize path (strip contextPath, collapse '//' and trailing '/') before matching
+        String requestPath = normalizeRequestPath(request);
         if (isWhitelisted(requestPath)) {
             filterChain.doFilter(request, response);
             return;
@@ -214,6 +214,22 @@ public class GlobalRateLimitFilter extends OncePerRequestFilter {
         );
 
         objectMapper.writeValue(response.getWriter(), errorResponse);
+    }
+
+    private String normalizeRequestPath(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        if (uri == null || uri.isBlank()) {
+            return "/";
+        }
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isBlank() && uri.startsWith(contextPath)) {
+            uri = uri.substring(contextPath.length());
+        }
+        String collapsed = uri.replaceAll("/{2,}", "/");
+        if (collapsed.length() > 1 && collapsed.endsWith("/")) {
+            collapsed = collapsed.substring(0, collapsed.length() - 1);
+        }
+        return collapsed.isEmpty() ? "/" : collapsed;
     }
 
     private boolean isWhitelisted(String path) {

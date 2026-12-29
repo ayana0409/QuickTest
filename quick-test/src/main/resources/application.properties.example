@@ -182,6 +182,32 @@ app.rate-limit.endpoints.auth-refresh.path=/api/auth/refresh
 app.rate-limit.endpoints.auth-refresh.method=POST
 app.rate-limit.endpoints.auth-refresh.limit=${RATE_LIMIT_AUTH_REFRESH_LIMIT:15}
 
+app.rate-limit.endpoints.auth-google.path=/api/auth/google
+app.rate-limit.endpoints.auth-google.method=POST
+app.rate-limit.endpoints.auth-google.limit=${RATE_LIMIT_AUTH_GOOGLE_LIMIT:10}
+
+app.rate-limit.endpoints.auth-sso.path=/api/auth/sso/**
+app.rate-limit.endpoints.auth-sso.method=POST
+app.rate-limit.endpoints.auth-sso.limit=${RATE_LIMIT_AUTH_SSO_LIMIT:10}
+
+app.rate-limit.endpoints.auth-forgot-password.path=/api/auth/forgot-password
+app.rate-limit.endpoints.auth-forgot-password.method=POST
+app.rate-limit.endpoints.auth-forgot-password.limit=${RATE_LIMIT_AUTH_FORGOT_PASSWORD_LIMIT:3}
+
+app.rate-limit.endpoints.auth-reset-password.path=/api/auth/reset-password
+app.rate-limit.endpoints.auth-reset-password.method=POST
+app.rate-limit.endpoints.auth-reset-password.limit=${RATE_LIMIT_AUTH_RESET_PASSWORD_LIMIT:5}
+
+app.rate-limit.endpoints.auth-password.path=/api/auth/password
+app.rate-limit.endpoints.auth-password.method=PUT
+app.rate-limit.endpoints.auth-password.limit=${RATE_LIMIT_AUTH_PASSWORD_LIMIT:5}
+app.rate-limit.endpoints.auth-password.key-type=USER_OR_IP
+
+app.rate-limit.endpoints.auth-revoke-others.path=/api/auth/sessions/revoke-others
+app.rate-limit.endpoints.auth-revoke-others.method=POST
+app.rate-limit.endpoints.auth-revoke-others.limit=${RATE_LIMIT_AUTH_REVOKE_OTHERS_LIMIT:5}
+app.rate-limit.endpoints.auth-revoke-others.key-type=USER_OR_IP
+
 # Exam session limits
 app.rate-limit.endpoints.session-save.path=/api/session/*/save
 app.rate-limit.endpoints.session-save.method=PUT
