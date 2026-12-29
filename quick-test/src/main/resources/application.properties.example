@@ -122,6 +122,7 @@ app.auth.cookie.access-token-name=${APP_AUTH_COOKIE_ACCESS_TOKEN_NAME:quick-test
 app.auth.cookie.refresh-token-name=${APP_AUTH_COOKIE_REFRESH_TOKEN_NAME:quick-test-refresh-token}
 app.auth.cookie.path=${APP_AUTH_COOKIE_PATH:/}
 app.auth.cookie.refresh-path=${APP_AUTH_COOKIE_REFRESH_PATH:/}
+app.security.csrf.origin-check-enabled=${APP_SECURITY_CSRF_ORIGIN_CHECK_ENABLED:true}
 
 # -------------------------------------------------------------------
 # Logging Configuration

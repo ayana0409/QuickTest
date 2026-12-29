@@ -3,6 +3,7 @@ package com.quicktest.config;
 import com.quicktest.core.security.JwtAccessDeniedHandler;
 import com.quicktest.core.security.JwtAuthenticationEntryPoint;
 import com.quicktest.core.security.JwtAuthenticationFilter;
+import com.quicktest.core.security.OriginValidationFilter;
 import com.quicktest.core.security.UserDetailsServiceImpl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
@@ -42,6 +43,7 @@ public class SecurityConfig {
     private final UserDetailsServiceImpl userDetailsService;
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
     private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
+    private final OriginValidationFilter originValidationFilter;
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final com.quicktest.core.ratelimit.filter.GlobalRateLimitFilter globalRateLimitFilter;
 
@@ -196,6 +198,7 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
                 .authenticationProvider(authenticationProvider())
+                .addFilterBefore(originValidationFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(globalRateLimitFilter, JwtAuthenticationFilter.class);
 
