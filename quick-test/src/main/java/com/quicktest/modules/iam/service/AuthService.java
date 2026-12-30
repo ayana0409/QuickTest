@@ -72,4 +72,9 @@ public interface AuthService {
      * Authenticate using a Google ID Token or OAuth2 Access Token.
      */
     AuthResponse authenticateWithGoogleToken(String token);
+
+    /**
+     * Invalidate all other active sessions by incrementing tokenVersion and issuing fresh tokens for the current device.
+     */
+    AuthResponse revokeOtherSessions(UserDetailsImpl currentUser);
 }

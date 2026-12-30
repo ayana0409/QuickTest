@@ -395,4 +395,23 @@ public class AuthServiceImpl implements AuthService {
 
         return issueAuthTokens(savedUser);
     }
+
+    @Override
+    @Transactional
+    @AuditLog(module = "AUTH", action = "REVOKE_OTHER_SESSIONS")
+    public AuthResponse revokeOtherSessions(UserDetailsImpl currentUser) {
+        if (currentUser == null) {
+            throw new AppException("User is not authenticated", HttpStatus.UNAUTHORIZED);
+        }
+
+        User user = userRepository.findById(currentUser.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("User", "id", currentUser.getId()));
+
+        user.incrementTokenVersion();
+        User savedUser = userRepository.save(user);
+        log.info("User {} revoked all other active sessions (tokenVersion={})",
+                savedUser.getUsername(), savedUser.getTokenVersion());
+
+        return issueAuthTokens(savedUser);
+    }
 }

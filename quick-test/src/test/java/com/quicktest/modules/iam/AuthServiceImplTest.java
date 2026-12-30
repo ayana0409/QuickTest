@@ -292,4 +292,33 @@ class AuthServiceImplTest {
 
         verify(userRepository, never()).save(any());
     }
+
+    @Test
+    @DisplayName("revokeOtherSessions: Should increment tokenVersion and issue fresh tokens for current device")
+    void revokeOtherSessions_IncrementsTokenVersionAndIssuesFreshTokens() {
+        when(userRepository.findById(userId)).thenReturn(Optional.of(localUser));
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(jwtTokenProvider.generateToken(any(), any(), any(), any(), anyInt())).thenReturn("revoked-fresh-access");
+        when(jwtTokenProvider.generateRefreshToken(any(), any(), any(), anyInt(), any(), any())).thenReturn("revoked-fresh-refresh");
+        when(jwtTokenProvider.getExpirationMs()).thenReturn(86400000L);
+        when(jwtTokenProvider.getRefreshExpirationMs()).thenReturn(604800000L);
+
+        AuthResponse response = authService.revokeOtherSessions(userPrincipal);
+
+        assertThat(localUser.getTokenVersion()).isEqualTo(1);
+        assertThat(response).isNotNull();
+        assertThat(response.getAccessToken()).isEqualTo("revoked-fresh-access");
+        assertThat(response.getRefreshToken()).isEqualTo("revoked-fresh-refresh");
+        verify(userRepository).save(localUser);
+    }
+
+    @Test
+    @DisplayName("revokeOtherSessions: Should throw UNAUTHORIZED when principal is null")
+    void revokeOtherSessions_ThrowsWhenNullPrincipal() {
+        assertThatThrownBy(() -> authService.revokeOtherSessions(null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
+
+        verify(userRepository, never()).save(any());
+    }
 }

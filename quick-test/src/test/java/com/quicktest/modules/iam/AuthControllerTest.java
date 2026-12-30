@@ -371,4 +371,28 @@ class AuthControllerTest {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    @DisplayName("POST /api/auth/sessions/revoke-others: Should return 200 and refresh HttpOnly cookies")
+    void revokeOtherSessions_Success() throws Exception {
+        AuthResponse response = AuthResponse.builder()
+                .accessToken("revoked-access-jwt")
+                .refreshToken("revoked-refresh-jwt")
+                .tokenType("Bearer")
+                .expiresIn(3600000L)
+                .userInfo(sampleUserDto)
+                .build();
+
+        when(authService.revokeOtherSessions(any())).thenReturn(response);
+
+        mockMvc.perform(post("/api/auth/sessions/revoke-others"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(200))
+                .andExpect(jsonPath("$.data.accessToken").value("revoked-access-jwt"))
+                .andExpect(jsonPath("$.message").value("Other sessions revoked successfully"))
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        hasItem(containsString("quick-test-access-token=revoked-access-jwt"))))
+                .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
+                        hasItem(containsString("quick-test-refresh-token=revoked-refresh-jwt"))));
+    }
 }

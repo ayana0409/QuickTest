@@ -24,6 +24,7 @@ import {
   AlertCircle,
   Users,
   History,
+  MonitorOff,
 } from 'lucide-react';
 import { Button } from '@/components/common/Button';
 import { Modal } from '@/components/common/Modal';
@@ -70,6 +71,11 @@ export default function TeacherProfilePage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  // Revoke other active sessions modal state
+  const [isRevokeSessionsOpen, setIsRevokeSessionsOpen] = useState(false);
+  const [isRevokingSessions, setIsRevokingSessions] = useState(false);
+  const [revokeSessionsError, setRevokeSessionsError] = useState<string | null>(null);
 
   // Fetch current user details from API
   useEffect(() => {
@@ -161,6 +167,37 @@ export default function TeacherProfilePage() {
     setConfirmPassword('');
     setPasswordError(null);
     setIsChangePasswordOpen(true);
+  };
+
+  const handleOpenRevokeSessions = () => {
+    setRevokeSessionsError(null);
+    setIsRevokeSessionsOpen(true);
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    setIsRevokingSessions(true);
+    setRevokeSessionsError(null);
+    try {
+      const res = await apiClient.post<ApiResponse<AuthResponse>>(
+        '/auth/sessions/revoke-others',
+        {},
+        {
+          showErrorToast: false,
+          successMessage: 'Đã đăng xuất khỏi tất cả thiết bị khác!',
+        }
+      );
+
+      const authData = res.data?.data;
+      if (authData?.userInfo) {
+        login(authData.accessToken, authData.refreshToken, authData.userInfo);
+      }
+
+      setIsRevokeSessionsOpen(false);
+    } catch {
+      setRevokeSessionsError('Không thể hoàn tất thao tác. Vui lòng thử lại.');
+    } finally {
+      setIsRevokingSessions(false);
+    }
   };
 
   const isGoogleLinked = Boolean(profile?.googleLinked ?? (profile?.authProvider === 'GOOGLE'));
@@ -617,6 +654,21 @@ export default function TeacherProfilePage() {
                 Phiên đăng nhập mã hóa an toàn
               </span>
             </div>
+
+            <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 space-y-2.5">
+              <p className="text-[11px] text-zinc-500 leading-relaxed">
+                Nếu bạn nghi ngờ tài khoản đang mở ở nơi khác, bạn có thể đăng xuất khỏi toàn bộ thiết bị đó.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full justify-center"
+                leftIcon={<MonitorOff className="w-3.5 h-3.5" />}
+                onClick={handleOpenRevokeSessions}
+              >
+                Đăng xuất khỏi các thiết bị khác
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -806,6 +858,49 @@ export default function TeacherProfilePage() {
             disabled={isUpdatingPassword}
           />
         </form>
+      </Modal>
+
+      {/* Modal 3: Xác nhận đăng xuất khỏi các thiết bị khác */}
+      <Modal
+        isOpen={isRevokeSessionsOpen}
+        onClose={() => {
+          if (!isRevokingSessions) setIsRevokeSessionsOpen(false);
+        }}
+        title="Đăng xuất khỏi các thiết bị khác"
+        description="Tất cả phiên đăng nhập trên trình duyệt hoặc thiết bị khác sẽ bị đăng xuất ngay lập tức. Bạn vẫn tiếp tục sử dụng bình thường trên thiết bị này."
+        size="sm"
+        footer={
+          <div className="flex items-center justify-end gap-3 w-full">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isRevokingSessions}
+              onClick={() => setIsRevokeSessionsOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              isLoading={isRevokingSessions}
+              onClick={handleRevokeOtherSessions}
+            >
+              Xác nhận đăng xuất
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs text-zinc-600 dark:text-zinc-300">
+          {revokeSessionsError && (
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 flex items-center gap-2 font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{revokeSessionsError}</span>
+            </div>
+          )}
+          <p className="leading-relaxed">
+            Thao tác này hữu ích khi bạn quên đăng xuất trên máy tính công cộng hoặc muốn bảo vệ tài khoản ngay lập tức.
+          </p>
+        </div>
       </Modal>
     </div>
   );

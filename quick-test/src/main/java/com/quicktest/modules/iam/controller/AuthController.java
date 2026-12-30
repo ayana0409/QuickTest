@@ -190,4 +190,17 @@ public class AuthController {
         authCookieService.addAuthCookies(httpResponse, response);
         return ResponseEntity.ok(ApiResponse.success(response, "Password updated successfully"));
     }
+
+    /**
+     * Revoke all other active sessions and issue fresh auth cookies for the current device.
+     */
+    @PostMapping("/sessions/revoke-others")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<AuthResponse>> revokeOtherSessions(
+            @AuthenticationPrincipal UserDetailsImpl currentUser,
+            HttpServletResponse httpResponse) {
+        AuthResponse response = authService.revokeOtherSessions(currentUser);
+        authCookieService.addAuthCookies(httpResponse, response);
+        return ResponseEntity.ok(ApiResponse.success(response, "Other sessions revoked successfully"));
+    }
 }
