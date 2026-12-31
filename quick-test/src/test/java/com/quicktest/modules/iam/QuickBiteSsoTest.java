@@ -81,7 +81,8 @@ class QuickBiteSsoTest {
                 AuthController authController = new AuthController(
                                 authService,
                                 new com.quicktest.core.security.AuthCookieService(
-                                                new com.quicktest.core.security.AuthCookieProperties()));
+                                                new com.quicktest.core.security.AuthCookieProperties()),
+                                mock(com.quicktest.modules.iam.service.PasswordResetService.class));
                 mockMvc = MockMvcBuilders.standaloneSetup(authController).build();
         }
 

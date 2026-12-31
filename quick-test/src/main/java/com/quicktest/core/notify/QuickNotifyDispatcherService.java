@@ -1,9 +1,9 @@
 package com.quicktest.core.notify;
 
 import com.quicktest.modules.proctoring.dto.ViolationAlertMessage;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
@@ -11,6 +11,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.HashMap;
@@ -19,19 +21,24 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Asynchronous dispatcher transmitting real-time proctoring and exam lifecycle events
- * to the QuickNotify Go WebSocket Hub via its HTTP inbound endpoint (/api/v1/notify).
+ * Asynchronous dispatcher transmitting real-time proctoring events and transactional email
+ * requests to the QuickNotify Hub via its HTTP inbound endpoint (/api/v1/notify).
  * Strictly conforms to the QuickNotify JSON Envelope specification.
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class QuickNotifyDispatcherService {
 
     private static final String PROJECT_ID = "quicktest";
     private static final String CHANNEL_WEBSOCKET = "websocket";
+    private static final String CHANNEL_EMAIL = "email";
     private static final String SCOPE_USER = "user";
     private static final String CONTENT_TYPE_RAW = "raw";
+    private static final String CONTENT_TYPE_TEMPLATE = "template";
+    private static final String TEMPLATE_PASSWORD_RESET = "password_reset";
+    private static final String APP_DISPLAY_NAME = "QuickTest";
+    private static final String PASSWORD_RESET_SUBJECT = "Đặt lại mật khẩu tài khoản QuickTest";
+    private static final int MAX_EMAIL_RETRIES = 2;
 
     @Value("${quicknotify.base-url:http://localhost:8080}")
     private String quickNotifyBaseUrl;
@@ -39,8 +46,17 @@ public class QuickNotifyDispatcherService {
     @Value("${quicknotify.api-key:${QUICKNOTIFY_API_KEY:}}")
     private String quickNotifyApiKey;
 
-    @Qualifier("quickNotifyRestTemplate")
     private final RestTemplate restTemplate;
+    private final RestTemplate emailRestTemplate;
+    private long emailRetryBaseDelayMs = 2000L;
+
+    @Autowired
+    public QuickNotifyDispatcherService(
+            @Qualifier("quickNotifyRestTemplate") RestTemplate restTemplate,
+            @Qualifier("quickNotifyEmailRestTemplate") RestTemplate emailRestTemplate) {
+        this.restTemplate = restTemplate;
+        this.emailRestTemplate = emailRestTemplate;
+    }
 
     /**
      * Asynchronously dispatches a candidate violation alert to both the candidate channel
@@ -183,6 +199,91 @@ public class QuickNotifyDispatcherService {
         } catch (Exception ex) {
             // Non-blocking fire-and-forget: failure to push WebSocket notification must never break business flow
             log.warn("Failed to dispatch QuickNotify event to target {}: {}", targetUserId, ex.getMessage());
+        }
+    }
+
+    /**
+     * Asynchronously dispatch a password reset email through QuickNotify's email channel
+     * using the password_reset template. Retries up to 2 times (2s, 4s backoff) only on
+     * transient 502/503/504 or network timeout errors; never logs resetUrl or secret tokens.
+     */
+    @Async("quickNotifyExecutor")
+    public void dispatchPasswordResetEmail(String targetEmail, String fullName, String resetUrl, int expiresInMinutes) {
+        if (targetEmail == null || targetEmail.isBlank() || resetUrl == null || resetUrl.isBlank()) {
+            return;
+        }
+
+        String eventId = "evt_pwd_reset_" + UUID.randomUUID().toString().replace("-", "");
+        String endpoint = quickNotifyBaseUrl + "/api/v1/notify";
+
+        Map<String, Object> templateData = new HashMap<>();
+        templateData.put("fullName", (fullName != null && !fullName.isBlank()) ? fullName.trim() : "bạn");
+        templateData.put("resetUrl", resetUrl);
+        templateData.put("expiresInMinutes", expiresInMinutes);
+        templateData.put("appName", APP_DISPLAY_NAME);
+
+        Map<String, Object> content = new HashMap<>();
+        content.put("type", CONTENT_TYPE_TEMPLATE);
+        content.put("template_id", TEMPLATE_PASSWORD_RESET);
+        content.put("subject", PASSWORD_RESET_SUBJECT);
+        content.put("data", templateData);
+
+        Map<String, Object> envelope = new HashMap<>();
+        envelope.put("event_id", eventId);
+        envelope.put("project_id", PROJECT_ID);
+        envelope.put("scope", SCOPE_USER);
+        envelope.put("priority", "high");
+        envelope.put("channels", List.of(CHANNEL_EMAIL));
+        envelope.put("target", Map.of("email", targetEmail.trim()));
+        envelope.put("content", content);
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        if (quickNotifyApiKey != null && !quickNotifyApiKey.isBlank()) {
+            headers.set("X-API-Key", quickNotifyApiKey);
+        }
+
+        HttpEntity<Map<String, Object>> requestEntity = new HttpEntity<>(envelope, headers);
+
+        for (int attempt = 0; attempt <= MAX_EMAIL_RETRIES; attempt++) {
+            try {
+                emailRestTemplate.postForEntity(endpoint, requestEntity, String.class);
+                log.info("Dispatched password reset email via QuickNotify (eventId={})", eventId);
+                return;
+            } catch (HttpStatusCodeException ex) {
+                int statusCode = ex.getStatusCode().value();
+                boolean retryable = statusCode == 502 || statusCode == 503 || statusCode == 504;
+                if (!retryable || attempt == MAX_EMAIL_RETRIES) {
+                    log.warn("QuickNotify password reset email failed (eventId={}, status={}, attempt={})",
+                            eventId, statusCode, attempt + 1);
+                    return;
+                }
+                sleepBeforeRetry(eventId, attempt);
+            } catch (ResourceAccessException ex) {
+                if (attempt == MAX_EMAIL_RETRIES) {
+                    log.warn("QuickNotify password reset email timed out or unreachable (eventId={}, attempt={})",
+                            eventId, attempt + 1);
+                    return;
+                }
+                sleepBeforeRetry(eventId, attempt);
+            } catch (Exception ex) {
+                log.warn("Unexpected error dispatching QuickNotify password reset email (eventId={}, type={})",
+                        eventId, ex.getClass().getSimpleName());
+                return;
+            }
+        }
+    }
+
+    private void sleepBeforeRetry(String eventId, int attempt) {
+        long delayMs = emailRetryBaseDelayMs * (1L << attempt);
+        if (delayMs <= 0) {
+            return;
+        }
+        try {
+            Thread.sleep(delayMs);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            log.warn("Retry wait interrupted for QuickNotify email (eventId={})", eventId);
         }
     }
 }

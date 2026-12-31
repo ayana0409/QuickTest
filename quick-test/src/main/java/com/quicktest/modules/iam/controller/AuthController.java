@@ -5,16 +5,19 @@ import com.quicktest.core.exception.AppException;
 import com.quicktest.core.security.AuthCookieService;
 import com.quicktest.core.security.UserDetailsImpl;
 import com.quicktest.modules.iam.dto.AuthResponse;
+import com.quicktest.modules.iam.dto.ForgotPasswordRequest;
 import com.quicktest.modules.iam.dto.GoogleTokenLoginRequest;
 import com.quicktest.modules.iam.dto.LoginRequest;
 import com.quicktest.modules.iam.dto.QuickBiteSsoLoginRequest;
 import com.quicktest.modules.iam.dto.QuickBiteSsoTokenRequest;
 import com.quicktest.modules.iam.dto.RefreshTokenRequest;
 import com.quicktest.modules.iam.dto.RegisterRequest;
+import com.quicktest.modules.iam.dto.ResetPasswordRequest;
 import com.quicktest.modules.iam.dto.UpdatePasswordRequest;
 import com.quicktest.modules.iam.dto.UpdateProfileRequest;
 import com.quicktest.modules.iam.dto.UserSummaryDto;
 import com.quicktest.modules.iam.service.AuthService;
+import com.quicktest.modules.iam.service.PasswordResetService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -36,6 +39,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final AuthCookieService authCookieService;
+    private final PasswordResetService passwordResetService;
 
     /**
      * Register a new user account.
@@ -202,5 +206,25 @@ public class AuthController {
         AuthResponse response = authService.revokeOtherSessions(currentUser);
         authCookieService.addAuthCookies(httpResponse, response);
         return ResponseEntity.ok(ApiResponse.success(response, "Other sessions revoked successfully"));
+    }
+
+    /**
+     * Initiate a password reset email without revealing whether the email is registered.
+     */
+    @PostMapping("/forgot-password")
+    public ResponseEntity<ApiResponse<Void>> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        passwordResetService.requestPasswordReset(request.getEmail());
+        return ResponseEntity.ok(ApiResponse.success(
+                null,
+                "If an account with that email exists, password reset instructions have been sent."));
+    }
+
+    /**
+     * Complete password reset using a valid one-time magic link token.
+     */
+    @PostMapping("/reset-password")
+    public ResponseEntity<ApiResponse<Void>> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        passwordResetService.resetPassword(request);
+        return ResponseEntity.ok(ApiResponse.success(null, "Password has been reset successfully"));
     }
 }

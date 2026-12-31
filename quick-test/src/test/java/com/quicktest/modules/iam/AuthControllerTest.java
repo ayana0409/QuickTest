@@ -9,6 +9,7 @@ import com.quicktest.modules.iam.controller.AuthController;
 import com.quicktest.modules.iam.dto.*;
 import com.quicktest.modules.iam.entity.Role;
 import com.quicktest.modules.iam.service.AuthService;
+import com.quicktest.modules.iam.service.PasswordResetService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -53,6 +54,9 @@ class AuthControllerTest {
 
     @Mock
     private AuthService authService;
+
+    @Mock
+    private PasswordResetService passwordResetService;
 
     @Spy
     private AuthCookieService authCookieService = new AuthCookieService(new AuthCookieProperties());
@@ -394,5 +398,35 @@ class AuthControllerTest {
                         hasItem(containsString("quick-test-access-token=revoked-access-jwt"))))
                 .andExpect(header().stringValues(HttpHeaders.SET_COOKIE,
                         hasItem(containsString("quick-test-refresh-token=revoked-refresh-jwt"))));
+    }
+
+    @Test
+    @DisplayName("POST /api/auth/forgot-password: Should always return 200 with generic message")
+    void forgotPassword_Success() throws Exception {
+        ForgotPasswordRequest request = new ForgotPasswordRequest("user@example.com");
+
+        mockMvc.perform(post("/api/auth/forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(200))
+                .andExpect(jsonPath("$.message").value("If an account with that email exists, password reset instructions have been sent."));
+
+        verify(passwordResetService).requestPasswordReset("user@example.com");
+    }
+
+    @Test
+    @DisplayName("POST /api/auth/reset-password: Should return 200 when token and passwords are valid")
+    void resetPassword_Success() throws Exception {
+        ResetPasswordRequest request = new ResetPasswordRequest("valid-token", "newSecret123", "newSecret123");
+
+        mockMvc.perform(post("/api/auth/reset-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(200))
+                .andExpect(jsonPath("$.message").value("Password has been reset successfully"));
+
+        verify(passwordResetService).resetPassword(any(ResetPasswordRequest.class));
     }
 }

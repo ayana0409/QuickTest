@@ -11,12 +11,17 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,13 +37,17 @@ class QuickNotifyDispatcherServiceTest {
     @Mock
     private RestTemplate restTemplate;
 
+    @Mock
+    private RestTemplate emailRestTemplate;
+
     private QuickNotifyDispatcherService dispatcher;
 
     @BeforeEach
     void setUp() {
-        dispatcher = new QuickNotifyDispatcherService(restTemplate);
+        dispatcher = new QuickNotifyDispatcherService(restTemplate, emailRestTemplate);
         ReflectionTestUtils.setField(dispatcher, "quickNotifyBaseUrl", "http://localhost:8085");
         ReflectionTestUtils.setField(dispatcher, "quickNotifyApiKey", "test-api-key-12345");
+        ReflectionTestUtils.setField(dispatcher, "emailRetryBaseDelayMs", 1L);
     }
 
     @Test
@@ -95,5 +104,76 @@ class QuickNotifyDispatcherServiceTest {
 
         assertThatCode(() -> dispatcher.dispatchViolationAlert(attemptId, examId, alert))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("dispatchPasswordResetEmail: sends QuickNotify password_reset template envelope via emailRestTemplate")
+    @SuppressWarnings("unchecked")
+    void dispatchPasswordResetEmail_SendsExpectedTemplatePayload() {
+        when(emailRestTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(ResponseEntity.ok("OK"));
+
+        dispatcher.dispatchPasswordResetEmail(
+                "user@example.com",
+                "Nguyễn Văn A",
+                "https://quicktest.example.com/reset-password?token=abc",
+                15
+        );
+
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> captor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(emailRestTemplate, times(1)).postForEntity(
+                eq("http://localhost:8085/api/v1/notify"),
+                captor.capture(),
+                eq(String.class)
+        );
+
+        HttpEntity<Map<String, Object>> entity = captor.getValue();
+        assertThat(entity.getHeaders().getFirst("X-API-Key")).isEqualTo("test-api-key-12345");
+        Map<String, Object> body = entity.getBody();
+        assertThat(body).containsEntry("project_id", "quicktest");
+        assertThat(body).containsEntry("channels", List.of("email"));
+
+        Map<String, Object> content = (Map<String, Object>) body.get("content");
+        assertThat(content).containsEntry("type", "template");
+        assertThat(content).containsEntry("template_id", "password_reset");
+        assertThat(content).containsEntry("subject", "Đặt lại mật khẩu tài khoản QuickTest");
+
+        Map<String, Object> data = (Map<String, Object>) content.get("data");
+        assertThat(data).containsEntry("fullName", "Nguyễn Văn A");
+        assertThat(data).containsEntry("expiresInMinutes", 15);
+        assertThat(data).containsEntry("appName", "QuickTest");
+    }
+
+    @Test
+    @DisplayName("dispatchPasswordResetEmail: retries on 502 Bad Gateway and succeeds")
+    void dispatchPasswordResetEmail_RetriesOn502AndSucceeds() {
+        when(emailRestTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenThrow(new HttpServerErrorException(HttpStatus.BAD_GATEWAY))
+                .thenReturn(ResponseEntity.ok("OK"));
+
+        dispatcher.dispatchPasswordResetEmail(
+                "user@example.com",
+                "User",
+                "https://quicktest.example.com/reset-password?token=abc",
+                15
+        );
+
+        verify(emailRestTemplate, times(2)).postForEntity(anyString(), any(HttpEntity.class), eq(String.class));
+    }
+
+    @Test
+    @DisplayName("dispatchPasswordResetEmail: does not retry on 400 Bad Request")
+    void dispatchPasswordResetEmail_DoesNotRetryOn400() {
+        when(emailRestTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenThrow(new HttpClientErrorException(HttpStatus.BAD_REQUEST));
+
+        dispatcher.dispatchPasswordResetEmail(
+                "user@example.com",
+                "User",
+                "https://quicktest.example.com/reset-password?token=abc",
+                15
+        );
+
+        verify(emailRestTemplate, times(1)).postForEntity(anyString(), any(HttpEntity.class), eq(String.class));
     }
 }
