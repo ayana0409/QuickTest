@@ -111,4 +111,16 @@ public class AsyncConfig {
         factory.setReadTimeout(java.time.Duration.ofSeconds(2));
         return new RestTemplate(factory);
     }
+
+    /**
+     * Dedicated RestTemplate bean with extended timeouts for synchronous QuickNotify
+     * email delivery calls (QuickNotify enforces a 10s provider timeout).
+     */
+    @Bean(name = "quickNotifyEmailRestTemplate")
+    public RestTemplate quickNotifyEmailRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(java.time.Duration.ofSeconds(5));
+        factory.setReadTimeout(java.time.Duration.ofSeconds(15));
+        return new RestTemplate(factory);
+    }
 }
