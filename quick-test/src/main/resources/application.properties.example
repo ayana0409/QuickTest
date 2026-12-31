@@ -123,6 +123,7 @@ app.auth.cookie.refresh-token-name=${APP_AUTH_COOKIE_REFRESH_TOKEN_NAME:quick-te
 app.auth.cookie.path=${APP_AUTH_COOKIE_PATH:/}
 app.auth.cookie.refresh-path=${APP_AUTH_COOKIE_REFRESH_PATH:/}
 app.security.csrf.origin-check-enabled=${APP_SECURITY_CSRF_ORIGIN_CHECK_ENABLED:true}
+app.frontend.base-url=${APP_FRONTEND_BASE_URL:http://localhost:3000}
 
 # -------------------------------------------------------------------
 # Logging Configuration
