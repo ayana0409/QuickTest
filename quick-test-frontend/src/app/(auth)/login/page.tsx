@@ -230,6 +230,15 @@ function LoginForm() {
           autoComplete="current-password"
         />
 
+        <div className="flex justify-end -mt-2">
+          <Link
+            href="/forgot-password"
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-500 transition-colors"
+          >
+            Quên mật khẩu?
+          </Link>
+        </div>
+
         {errors.general && (
           <p className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1.5 animate-in fade-in slide-in-from-top-1 duration-150">
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />

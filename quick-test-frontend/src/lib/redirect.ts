@@ -1,6 +1,12 @@
 import type { User } from '@/types/auth';
 
-const DISALLOWED_CALLBACK_PREFIXES = ['/login', '/register', '/signin-oidc'];
+const DISALLOWED_CALLBACK_PREFIXES = [
+  '/login',
+  '/register',
+  '/signin-oidc',
+  '/forgot-password',
+  '/reset-password',
+];
 
 /**
  * Verify that a redirect target is a safe internal application path.

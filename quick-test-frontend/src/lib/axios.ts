@@ -260,7 +260,9 @@ apiClient.interceptors.response.use(
         originalRequest.url?.includes('/auth/sso') ||
         originalRequest.url?.includes('/auth/google') ||
         originalRequest.url?.includes('/auth/refresh') ||
-        originalRequest.url?.includes('/auth/logout');
+        originalRequest.url?.includes('/auth/logout') ||
+        originalRequest.url?.includes('/auth/forgot-password') ||
+        originalRequest.url?.includes('/auth/reset-password');
 
       if (!isAuthEndpoint) {
         if (isRefreshing) {
