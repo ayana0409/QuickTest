@@ -216,7 +216,7 @@ public class AuthController {
         passwordResetService.requestPasswordReset(request.getEmail());
         return ResponseEntity.ok(ApiResponse.success(
                 null,
-                "If an account with that email exists, password reset instructions have been sent."));
+                "Password reset instructions have been sent to your email."));
     }
 
     /**

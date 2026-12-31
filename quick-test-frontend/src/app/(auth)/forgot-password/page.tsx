@@ -88,7 +88,7 @@ export default function ForgotPasswordPage() {
                   Kiểm tra hộp thư của bạn
                 </h3>
                 <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  Nếu địa chỉ email này đã được đăng ký, chúng tôi đã gửi liên kết đặt lại mật khẩu. Liên kết có hiệu lực trong 15 phút.
+                  Chúng tôi đã gửi liên kết đặt lại mật khẩu về địa chỉ email của bạn. Liên kết có hiệu lực trong 15 phút.
                 </p>
                 <p className="text-xs text-zinc-500 dark:text-zinc-500">
                   Nếu chưa thấy thư, bạn hãy kiểm tra thêm mục Thư rác hoặc Quảng cáo.

@@ -410,7 +410,7 @@ class AuthControllerTest {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(200))
-                .andExpect(jsonPath("$.message").value("If an account with that email exists, password reset instructions have been sent."));
+                .andExpect(jsonPath("$.message").value("Password reset instructions have been sent to your email."));
 
         verify(passwordResetService).requestPasswordReset("user@example.com");
     }
